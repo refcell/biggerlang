@@ -1,0 +1,8 @@
+node_modules/
+site/node_modules/
+site/docs/dist/
+site/.vocs/
+.DS_Store
+*.log
+.env
+.env.local
