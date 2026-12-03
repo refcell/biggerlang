@@ -104,6 +104,7 @@ export default defineConfig({
               { text: 'Overview & Primitives', link: '/specs/types/overview' },
               { text: 'Structs, Enums & Views', link: '/specs/types/data-types' },
               { text: 'Refinement Types', link: '/specs/types/refinements' },
+              { text: 'Dependent Types', link: '/specs/types/dependent-types' },
               { text: 'Generics, Traits & Coherence', link: '/specs/types/generics-traits' },
               { text: 'Compile-Time Execution', link: '/specs/types/comptime' },
             ],

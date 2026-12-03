@@ -115,6 +115,7 @@ Each row is one attack and the rule that resolved it, linked to the page that sp
 | R80 | Only non-blocking `Spsc` queues with linear ends. No `select` | A, C | [errors] |
 | R81 | Determinism rules D1–D15 | All | [DST] |
 | R82 | Floats under a canonical float mode, banned from specs, derives and map keys | None | [types] |
+| R83 | Decidable dependent types: QTT-0 `ghost` value-index params, Π-type param/return `where` & binders, Σ-type field `where`, `T061`/`T063`/`V013` | None | [dependent types](/specs/types/dependent-types) |
 
 ## Round-2 gate 1: grammar, types, compiler
 

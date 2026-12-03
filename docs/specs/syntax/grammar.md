@@ -69,7 +69,7 @@ Use = "use" Path ";" .   Path = Ident {"." Ident} .
 ConstDecl = "const" Ident ":" Type "=" Expr<f> ";" .
 TypeDecl = "type" Ident [TParams] "=" Type ["where" Expr<f>] ";" .
 StructDecl = "struct" Ident [TParams] "{" [List<Field>] {Invariant} "}" .
-Field = ["pub"] ["ghost"] Ident ":" Type .   Invariant = "invariant" Expr<f> ";" .
+Field = ["pub"] ["ghost"] Ident ":" Type ["where" Expr<f>] .   Invariant = "invariant" Expr<f> ";" .
 EnumDecl = "enum" Ident [TParams] "{" [List<Variant>] "}" .
 Variant = ".." Path | Ident ["(" Type ")"] .
 TraitDecl = "trait" Ident "{" {TraitItem} "}" .
@@ -81,8 +81,8 @@ FnItem = FnHead {Clause} (";" | Block) .
 FnHead = "fn" Ident [TParams] "(" [List<Param>] ")" [RetType] .
 LemmaItem = "lemma" Ident [TParams] "(" [List<Param>] ")" {Clause} (";" | Block) .
 TParams = "[" List<TParam> "]" .
-TParam = Ident [":" Path {"+" Path}] | "const" Ident ":" Type .
-Param = [Mode] Ident [":" Type] .   Mode = "inout" | "take" | "cap" .
+TParam = Ident [":" Path {"+" Path}] | "const" Ident ":" Type | "ghost" Ident ":" Type .
+Param = [Mode] Ident [":" Type] ["where" Expr<f>] .   Mode = "inout" | "take" | "cap" .
 Clause = "requires" Expr<t> | "ensures" ["err"] Expr<t> | "decreases" Expr<t> .
 ```
 
@@ -92,8 +92,8 @@ Clause = "requires" Expr<t> | "ensures" ["err"] Expr<t> | "decreases" Expr<t> .
 Type = TypeTerm ["!" TypeTerm] .
 TypeTerm = "?" TypeTerm | "[" Type [";" Expr<f>] "]" | NomType .
 NomType = Path ["[" List<TypeArg> "]"] .
-TypeArg = Type | IntLit | CharLit | "true" | "false" | "-" IntLit | "(" Expr<f> ")" .
-RetType = "->" ["inout" | "cap"] Type ["from" Ident] .
+TypeArg = Type | IntLit | CharLit | "true" | "false" | "-" IntLit | "(" Expr<f> ")" | ValueIndexExpr .
+RetType = "->" ["inout" | "cap"] ( "(" Ident ":" Type ["where" Expr<f>] ")" ["!" TypeTerm] | Type ["where" Expr<t>] ) ["from" Ident] .
 ```
 
 - `?T ! E` parses as `(?T) ! E`. Error unions do not nest, and `E` must be an enum.

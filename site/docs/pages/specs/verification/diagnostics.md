@@ -1,6 +1,6 @@
 ---
 title: Verification Diagnostics
-description: The agent-actionable counterexample JSON format and the complete V001–V012 verification error reference.
+description: The agent-actionable counterexample JSON format and the complete V001–V013 verification error reference.
 ---
 
 # Verification Diagnostics
@@ -64,6 +64,7 @@ Here the counterexample shows `out.count` going from `2` to `0` on a failure pat
 | **V010** | Normalization side condition | `0 <= b < 2^k` or `a*2^k < 2^W` fails for `(a << k) \| b`. Dependent goals are suppressed | `be16` with `<< 7`: `usize(lo) < 2^7` |
 | **V011** | `expect` | The VC of `.expect("why")` on `?T` or `T ! E` cannot be proved. The call traps at run time, and `bl audit` lists it | `r.push(take 10).expect("empty ring has room")` with a full ring |
 | **V012** | `@bits` width | A `@bits` function needs a bit-vector width beyond the supported limit (≤ 64, with spec `int` terms at `2W+2`) | `@bits` on a function that needs more than this |
+| **V013** | Dependent type obligation | A dependent parameter/return `where` clause, Σ-type field predicate, or value-indexed refinement (`Fin[n]`, `SliceOf[T, n]`) cannot be proved | Passing `xs.len` to a parameter of type `Fin[xs.len]` or constructing `Range { lo: 10, hi: 3 }` |
 
 ## Related codes
 
@@ -72,6 +73,8 @@ Here the counterexample shows `out.count` going from `2` to `0` on a failure pat
 | **G001–G006** | Ghost non-interference ([Contracts](/specs/verification/contracts#ghost-code-and-non-interference)) |
 | **G005** | A ghost or spec-only form in an executable `while` guard, `bound` or fuel `decreases`. Takes precedence over T062 |
 | **T062** | A `while` without `bound` has a `decreases` measure that is not executable and non-ghost |
+| **T061** | Forward or out-of-scope reference in a dependent Π-type parameter or Σ-type field telescope |
+| **T063** | Reading a QTT-0 erased `ghost` value-index parameter in executable code |
 | **P031** | `ensures err err == …`. The failure value is named `error` |
 
 ## Diagnostic ordering

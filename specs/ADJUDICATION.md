@@ -118,6 +118,7 @@ Legend: **A**, **B** and **C** are the proposals. "Failed" means the proposal ha
 | R80 | 07 §2 | Blocking channels deadlock; no `select`. | A, C | Only non-blocking `Spsc` queues with linear ends. No `select`. | 7.4 |
 | R81 | 07 §3 | 20 sources of DST nondeterminism (hash seeds, address order, RNG coupling, tie-breaks, floats, FFI, solver races). | all | Determinism rules D1–D15. | 7.6 |
 | R82 | 07 #14 vs task | Floats. | — | Floats exist under a **canonical float mode**. They are banned from specs, `Eq`/`Ord`/`Hash` derives, map keys and libm calls. | 4.3 |
+| R83 | Post-v0.1 review | Refinement types alone cannot express cross-parameter, cross-field, or value-indexed invariants (Π-types, Σ-types, `Fin[n]`, `SliceOf[T, n]`) without duplicating `requires`/`ensures` across every call site. | — | **Decidable Dependent Types (QTT-0):** `TParam` adds `ghost id: Type` (erased value-index parameters); `Field`, `Param`, and `RetType` accept dependent `where` predicates and return binders `(r: T where P)`. Tier-0 enforces telescope scoping (`T061`), QTT-0 erasure (`T063`), definedness (`T060`), and float-freedom (`T090`); Tier-1 discharges obligations with `V013`. Zero new keywords, strictly LL(1), zero runtime layout overhead. | 3.2, 3.3, 4.4 |
 
 ### 1.6 Rationale by cluster
 
@@ -126,6 +127,7 @@ Legend: **A**, **B** and **C** are the proposals. "Failed" means the proposal ha
 - **Speed (R46–R52).** The runnable path never waits on a solver. Debug builds compile one body per generic definition, and a descriptor ABI handles generic-sized locals. Caches hash exactly the inputs the compiler read.
 - **Tokens and ergonomics (R53–R66).** The surface follows Rust habits so agents get it right on the first turn. `@sum` replaces induction lemmas. Second-class views and projections remove the "no reference values" wall without adding lifetimes.
 - **Concurrency and determinism (R77–R82).** B's skeleton (sealed caps, a static job list, no cancellation, separate RNG streams) is extended with the attenuation and job-local trap rules from Audit 07.
+- **Dependent Types (R83).** Full Π-types (dependent parameters and return binders), Σ-types (dependent struct fields), and value-indexed type families (`Fin[ghost n: usize]`, `SliceOf[T, ghost n: usize]`) are integrated using existing `ghost` and `where` keywords with zero new tokens. Quantitative Type Theory (QTT-0) erasure keeps `ghost` indices strictly at compile/proof time with zero runtime bytes, preserving Go-speed solver-free Tier-0 checking and decidable SMT Tier-1 proofs (`V013`).
 
 ### 1.7 Places where this Constitution overrides an audit recommendation
 

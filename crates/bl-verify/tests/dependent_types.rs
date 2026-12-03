@@ -23,7 +23,7 @@ fn compile_and_verify(src: &str) -> (Vec<String>, usize, usize) {
 }
 
 #[test]
-fn fin_indexed_type_family_proves_bounds_without_requires_and_rejects_oob_v012() {
+fn fin_indexed_type_family_proves_bounds_without_requires_and_rejects_oob_v013() {
     let valid_src = r#"
 type Fin[ghost n: usize] = usize where self < n;
 
@@ -70,7 +70,7 @@ pub fn widen[ghost n: usize](i: Fin[n]) -> Fin[n + 1]
     let mut interp = Interpreter::new(&pkg);
     interp.run_test("fin_exec").expect("fin_exec should pass");
 
-    // 4. Out-of-bounds Fin[xs.len] call is rejected with V012!
+    // 4. Out-of-bounds Fin[xs.len] call is rejected with V013!
     let bad_call = r#"
 type Fin[ghost n: usize] = usize where self < n;
 
@@ -84,11 +84,11 @@ pub fn bad(xs: [u64]) -> u64 {
 "#;
     let (codes, failed, _) = compile_and_verify(bad_call);
     assert!(
-        failed > 0 && codes.iter().any(|c| c == "V012"),
-        "expected V012 on OOB Fin[xs.len] call, got codes={codes:?} failed={failed}"
+        failed > 0 && codes.iter().any(|c| c == "V013"),
+        "expected V013 on OOB Fin[xs.len] call, got codes={codes:?} failed={failed}"
     );
 
-    // 5. Invalid return value for Fin[n] is rejected with V012!
+    // 5. Invalid return value for Fin[n] is rejected with V013!
     let bad_ret = r#"
 type Fin[ghost n: usize] = usize where self < n;
 
@@ -98,8 +98,8 @@ pub fn bad_ret(n: usize where n > 0) -> Fin[n] {
 "#;
     let (codes, failed, _) = compile_and_verify(bad_ret);
     assert!(
-        failed > 0 && codes.iter().any(|c| c == "V012"),
-        "expected V012 on invalid Fin[n] return, got codes={codes:?} failed={failed}"
+        failed > 0 && codes.iter().any(|c| c == "V013"),
+        "expected V013 on invalid Fin[n] return, got codes={codes:?} failed={failed}"
     );
 }
 
@@ -127,7 +127,7 @@ pub fn safe_lookup(xs: [u64] where xs.len > 0, raw: usize) -> u64 {
         "expected clean Pi-type verification, got codes={codes:?} failed={failed} unproved={unproved}"
     );
 
-    // Caller violates parameter `where lo <= hi` -> V012!
+    // Caller violates parameter `where lo <= hi` -> V013!
     let bad_caller = r#"
 pub fn clamp(x: usize, lo: usize, hi: usize where lo <= hi) -> (r: usize where lo <= r && r <= hi) {
     if x < lo { lo } else if x > hi { hi } else { x }
@@ -139,11 +139,11 @@ pub fn inverted(x: usize) -> usize {
 "#;
     let (codes, failed, _) = compile_and_verify(bad_caller);
     assert!(
-        failed > 0 && codes.iter().any(|c| c == "V012"),
-        "expected V012 on violated parameter where clause, got codes={codes:?}"
+        failed > 0 && codes.iter().any(|c| c == "V013"),
+        "expected V013 on violated parameter where clause, got codes={codes:?}"
     );
 
-    // Callee violates return `where` binder predicate -> V012!
+    // Callee violates return `where` binder predicate -> V013!
     let bad_callee = r#"
 pub fn bad_inc(x: usize where x < 100) -> (r: usize where r == x + 1) {
     x + 2
@@ -151,8 +151,8 @@ pub fn bad_inc(x: usize where x < 100) -> (r: usize where r == x + 1) {
 "#;
     let (codes, failed, _) = compile_and_verify(bad_callee);
     assert!(
-        failed > 0 && codes.iter().any(|c| c == "V012"),
-        "expected V012 on violated return where clause, got codes={codes:?}"
+        failed > 0 && codes.iter().any(|c| c == "V013"),
+        "expected V013 on violated return where clause, got codes={codes:?}"
     );
 }
 
@@ -214,7 +214,7 @@ pub fn wrap_slice(xs: [u64]) -> SliceOf[u64, xs.len] from xs {
         "QTT-0 ghost index parameter must add zero bytes to struct layout"
     );
 
-    // Invalid Sigma-type construction (`lo > hi`) -> V012!
+    // Invalid Sigma-type construction (`lo > hi`) -> V013!
     let bad_range = r#"
 pub struct Range {
     pub lo: usize,
@@ -227,11 +227,11 @@ pub fn bad() -> Range {
 "#;
     let (codes, failed, _) = compile_and_verify(bad_range);
     assert!(
-        failed > 0 && codes.iter().any(|c| c == "V012"),
-        "expected V012 on invalid Sigma-type Range, got codes={codes:?}"
+        failed > 0 && codes.iter().any(|c| c == "V013"),
+        "expected V013 on invalid Sigma-type Range, got codes={codes:?}"
     );
 
-    // Invalid BoundedIdx construction (`idx == len`) -> V012!
+    // Invalid BoundedIdx construction (`idx == len`) -> V013!
     let bad_bounded = r#"
 type Fin[ghost n: usize] = usize where self < n;
 
@@ -246,8 +246,8 @@ pub fn bad() -> BoundedIdx {
 "#;
     let (codes, failed, _) = compile_and_verify(bad_bounded);
     assert!(
-        failed > 0 && codes.iter().any(|c| c == "V012"),
-        "expected V012 on invalid BoundedIdx Fin[len], got codes={codes:?}"
+        failed > 0 && codes.iter().any(|c| c == "V013"),
+        "expected V013 on invalid BoundedIdx Fin[len], got codes={codes:?}"
     );
 }
 

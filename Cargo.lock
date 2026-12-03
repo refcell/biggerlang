@@ -84,6 +84,7 @@ version = "0.1.0"
 dependencies = [
  "bl-ast",
  "bl-diag",
+ "bl-fmt",
  "bl-hir",
  "bl-mir",
  "bl-parser",

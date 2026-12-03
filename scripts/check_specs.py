@@ -435,7 +435,9 @@ class Parser:
     def field(self):
         pub, ghost, name = self.accept("pub"), self.accept("ghost"), self.ident()
         self.expect(":")
-        return node("FieldDecl", pub, ghost, name, self.type())
+        typ = self.type()
+        where_clause = self.expr() if self.accept("where") else None
+        return node("FieldDecl", pub, ghost, name, typ, where_clause)
 
     def variant(self):
         if self.accept(".."):
@@ -484,11 +486,11 @@ class Parser:
         self.expect("(")
         params = self.list_of(self.param, MODES | {"Ident"}, optional=True)
         self.expect(")")
-        for i, (_, name_token, typ) in enumerate(p.parts for p in params):
+        for i, (_, name_token, typ, _) in enumerate(p.parts for p in params):
             if typ is None and (i != 0 or name_token.text != "self"):
                 self.error("W1: only a leading self may omit its type", token=name_token)
         ret = None if kind == "lemma" or self.kind != "->" else self.ret_type(params)
-        fallible = ret is not None and ret.parts[1].kind == "ErrorUnion"
+        fallible = ret is not None and ret.parts[2].kind == "ErrorUnion"
         with self.context("fallible", fallible):
             clauses = self.clauses(kind)
             if semi := self.accept(";"):
@@ -531,7 +533,7 @@ class Parser:
     def tparams(self):
         if not self.accept("["):
             return ()
-        params = self.list_of(self.tparam, {"const", "Ident"})
+        params = self.list_of(self.tparam, {"const", "ghost", "Ident"})
         self.expect("]")
         return params
 
@@ -540,6 +542,10 @@ class Parser:
             name = self.ident()
             self.expect(":")
             return node("ConstParam", name, self.type())
+        if self.accept("ghost"):
+            name = self.ident()
+            self.expect(":")
+            return node("GhostParam", name, self.type())
         name, bounds = self.ident(), []
         if self.accept(":"):
             bounds.append(self.path())
@@ -550,7 +556,9 @@ class Parser:
     def param(self):
         mode = self.take() if self.kind in MODES else None
         name = self.ident()
-        return node("Param", mode, name, self.type() if self.accept(":") else None)
+        typ = self.type() if self.accept(":") else None
+        where_clause = self.expr() if self.accept("where") else None
+        return node("Param", mode, name, typ, where_clause)
 
     def path(self):
         segments = [self.ident()]
@@ -585,24 +593,50 @@ class Parser:
 
     def type_arg(self):
         if self.kind in TYPE_START:
-            return self.type()
+            first = self.type()
+            if self.kind in ADD | MUL:
+                return self._finish_type_arg_arith(first)
+            return first
         if self.accept("("):
             value = self.expr()
             self.expect(")")
             return node("ConstArg", value)
         if self.kind in {"IntLit", "CharLit", "true", "false"}:
-            return node("Literal", self.take())
+            lit = node("Literal", self.take())
+            if self.kind in ADD | MUL:
+                return self._finish_type_arg_arith(lit)
+            return lit
         minus = self.expect("-")
         return node("NegInt", minus, self.expect("IntLit"))
+
+    def _finish_type_arg_arith(self, left):
+        while self.kind in MUL:
+            op = self.take()
+            left = node("Binary", op, left, self.unary(True))
+        while self.kind in ADD:
+            op = self.take()
+            right = self.multiply(self.unary(True), True)
+            left = node("Binary", op, left, right)
+        return node("ConstArg", left)
 
     def ret_type(self, params):
         self.expect("->")
         mode = self.take() if self.kind in RETURN_MODES else None
-        typ = self.type()
+        binder, where_clause = None, None
+        if self.accept("("):
+            binder = self.ident()
+            self.expect(":")
+            ok_typ = self.type()
+            where_clause = self.expr(False) if self.accept("where") else None
+            self.expect(")")
+            typ = node("ErrorUnion", ok_typ, self.type_term()) if self.accept("!") else ok_typ
+        else:
+            typ = self.type()
+            where_clause = self.expr(False) if self.accept("where") else None
         origin = self.ident() if self.accept("from") else None
         if origin and not any(p.parts[1].text == origin.text for p in params):
             self.error("return origin must name a parameter", token=origin)
-        return node("RetType", mode, typ, origin)
+        return node("RetType", mode, binder, typ, where_clause, origin)
 
     # §3.4: prefix is supplied only by the predictive fragment dispatcher.
     def expr(self, structs=True, prefix=None):

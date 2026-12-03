@@ -76,10 +76,10 @@
 | 7 | impl | ImplDecl | 24 | return | KwStmt Jump | 41 | invariant | Invariant LoopClause |
 | 8 | type | TypeDecl | 25 | try | Unary | 42 | decreases | Clause LoopClause |
 | 9 | const | ConstDecl TParam | 26 | fail | KwStmt Jump | 43 | assert | Decl KwStmt |
-| 10 | comptime | Decl | 27 | defer | KwStmt | 44 | where | TypeDecl |
+| 10 | comptime | Decl | 27 | defer | KwStmt | 44 | where | TypeDecl Field Param RetType |
 | 11 | linear | Decl | 28 | errdefer | KwStmt | 45 | forall | Quant |
 | 12 | view | Decl | 29 | inout | Mode RetType WithBind | 46 | exists | Quant |
-| 13 | let | LetStmt | 30 | take | Mode | 47 | ghost | Decl TraitItem ImplItem Field NonExprStmt |
+| 13 | let | LetStmt | 30 | take | Mode | 47 | ghost | Decl TraitItem ImplItem Field TParam NonExprStmt |
 | 14 | var | VarStmt | 31 | copy | Unary | 48 | lemma | LemmaItem |
 | 15 | if | IfExpr IfStmt Arms | 32 | from | RetType | 49 | true | Literal LitPat TypeArg |
 | 16 | else | IfExpr IfStmt LetStmt | 33 | with | WithStmt | 50 | false | Literal LitPat TypeArg |
@@ -164,7 +164,7 @@ Use = "use" Path ";" .   Path = Ident {"." Ident} .
 ConstDecl = "const" Ident ":" Type "=" Expr<f> ";" .
 TypeDecl = "type" Ident [TParams] "=" Type ["where" Expr<f>] ";" .
 StructDecl = "struct" Ident [TParams] "{" [List<Field>] {Invariant} "}" .
-Field = ["pub"] ["ghost"] Ident ":" Type .   Invariant = "invariant" Expr<f> ";" .
+Field = ["pub"] ["ghost"] Ident ":" Type ["where" Expr<f>] .   Invariant = "invariant" Expr<f> ";" .
 EnumDecl = "enum" Ident [TParams] "{" [List<Variant>] "}" .
 Variant = ".." Path | Ident ["(" Type ")"] .
 TraitDecl = "trait" Ident "{" {TraitItem} "}" .
@@ -176,8 +176,8 @@ FnItem = FnHead {Clause} (";" | Block) .
 FnHead = "fn" Ident [TParams] "(" [List<Param>] ")" [RetType] .
 LemmaItem = "lemma" Ident [TParams] "(" [List<Param>] ")" {Clause} (";" | Block) .
 TParams = "[" List<TParam> "]" .
-TParam = Ident [":" Path {"+" Path}] | "const" Ident ":" Type .
-Param = [Mode] Ident [":" Type] .   Mode = "inout" | "take" | "cap" .
+TParam = Ident [":" Path {"+" Path}] | "const" Ident ":" Type | "ghost" Ident ":" Type .
+Param = [Mode] Ident [":" Type] ["where" Expr<f>] .   Mode = "inout" | "take" | "cap" .
 Clause = "requires" Expr<t> | "ensures" ["err"] Expr<t> | "decreases" Expr<t> .
 ```
 
@@ -187,8 +187,8 @@ Clause = "requires" Expr<t> | "ensures" ["err"] Expr<t> | "decreases" Expr<t> .
 Type = TypeTerm ["!" TypeTerm] .
 TypeTerm = "?" TypeTerm | "[" Type [";" Expr<f>] "]" | NomType .
 NomType = Path ["[" List<TypeArg> "]"] .
-TypeArg = Type | IntLit | CharLit | "true" | "false" | "-" IntLit | "(" Expr<f> ")" .
-RetType = "->" ["inout" | "cap"] Type ["from" Ident] .
+TypeArg = Type | IntLit | CharLit | "true" | "false" | "-" IntLit | "(" Expr<f> ")" | ValueIndexExpr .
+RetType = "->" ["inout" | "cap"] ( "(" Ident ":" Type ["where" Expr<f>] ")" ["!" TypeTerm] | Type ["where" Expr<t>] ) ["from" Ident] .
 ```
 
 - `?T ! E` parses as `(?T) ! E`. Error unions do not nest, and `E` must be an enum.
@@ -425,6 +425,12 @@ There is no FIRST/FIRST or FIRST/FOLLOW conflict, so a one-token recursive-desce
   - If it cannot, the call obligation stays unproved and the call supplies **no** postcondition.
   - Once that is established, the certified contract may be used without unfolding.
   - Unfolding additionally requires the body's safety obligations.
+- **Dependent Types (R83).** BiggerLang extends nominal refinements to decidable dependent types with zero new keywords, strictly LL(1) parsing, and zero runtime overhead:
+  - **Value-indexed type families (`ghost` parameters).** `TParam` admits `ghost id: Type`, binding a QTT-0 (compile/proof-time only, zero-byte) value index on `type`, `struct`, `view struct`, `enum`, `impl`, `fn`, and `lemma` items (e.g., `type Fin[ghost n: usize] = usize where self < n;`, `view struct SliceOf[T, ghost n: usize] { data: [T], invariant self.data.len == n; }`). Index arguments may be pure expressions (`Fin[xs.len]`, `Fin[n + 1]`).
+  - **Π-types (dependent function signatures).** Function parameters form a left-to-right telescope: a parameter's type or `where` clause may reference any preceding parameter or type/const/ghost parameter (`fn clamp(x: usize, lo: usize, hi: usize where lo <= hi)`). Return types may bind the return value and refine it (`-> (r: usize where lo <= r && r <= hi)` or `-> (r: T where P) ! E`) or attach `where P` directly.
+  - **Σ-types (dependent struct fields).** Struct fields form a left-to-right telescope: a field's type or `where` clause may reference earlier fields (`struct Range { lo: usize, hi: usize where lo <= hi }`, `struct BoundedIdx { len: usize, idx: Fin[len] }`).
+  - **Tier-0 static rules (solver-free).** Forward or out-of-scope references in a Π/Σ telescope are rejected (`T061`). Reading an erased `ghost` index parameter in executable code is rejected (`T063`). Floats are banned in `ghost` index parameters, arguments, and dependent `where` predicates (`T090`). Dependent `where` predicates obey the same solver-free definedness rule as nominal refinements (`T060`). Ghost index parameters contribute zero bytes to struct layout and ABI.
+  - **Tier-1 verification (`V013`).** Dependent predicates and indexed refinements are assumed for incoming parameters/fields and discharged by SMT at call sites, `let` annotations, struct literals, and return paths (`V013`).
 
 ### 4.5 Loops and termination (R33, R65, G2-#6)
 

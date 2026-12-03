@@ -19,7 +19,7 @@ pub struct VerifyReport {
 }
 
 /// Run BiggerLang's native formal verifier (`bl verify`) over every executable function & lemma.
-/// Generates VCs for V001–V012, proves them in our native DPLL(T)+Simplex+Array+Reducer solver,
+/// Generates VCs for V001–V013, proves them in our native DPLL(T)+Simplex+Array+Reducer solver,
 /// certifies proven `CheckId`s into `MirCert`, and reports counterexamples in deterministic source order.
 pub fn verify_program(mir: &MirProgram, diags: &mut DiagBag) -> VerifyReport {
     let mut cert = MirCert::default();
@@ -520,7 +520,7 @@ impl<'a> FnVerifier<'a> {
         }
     }
 
-    /// R83: Verify dependent type obligations (value-indexed refinements & Σ-types) with `V012`.
+    /// R83: Verify dependent type obligations (value-indexed refinements & Σ-types) with `V013`.
     #[allow(clippy::too_many_arguments)]
     fn check_dependent_ty(
         &mut self,
@@ -541,7 +541,7 @@ impl<'a> FnVerifier<'a> {
                         sub.env.insert("self".into(), sv.clone());
                         let goal = self.eval_spec_formula(pred, &mut sub, None, None, false);
                         self.check_vc(
-                            "V012",
+                            "V013",
                             None,
                             span,
                             assumptions,
@@ -586,7 +586,7 @@ impl<'a> FnVerifier<'a> {
                                 if let Some(w) = &f.where_clause {
                                     let goal = self.eval_spec_formula(w, &mut sub, None, None, false);
                                     self.check_vc(
-                                        "V012",
+                                        "V013",
                                         None,
                                         span,
                                         &local_assump,
@@ -606,7 +606,7 @@ impl<'a> FnVerifier<'a> {
                         for inv in &s.invariants {
                             let goal = self.eval_spec_formula(inv, &mut sub, None, None, false);
                             self.check_vc(
-                                "V012",
+                                "V013",
                                 None,
                                 span,
                                 &local_assump,
@@ -1249,7 +1249,7 @@ impl<'a> FnVerifier<'a> {
                     ty_name: ty_name.clone(),
                     fields: map,
                 };
-                // Check Σ-type dependent field `where` clauses & ghost-indexed invariants (V012),
+                // Check Σ-type dependent field `where` clauses & ghost-indexed invariants (V013),
                 // and plain struct invariants (V008)!
                 if let Some(s) = self.pkg.structs.get(&ty_name).cloned() {
                     let has_ghost_idx = s.tparams.iter().any(|tp| tp.is_ghost_index);
@@ -1287,7 +1287,7 @@ impl<'a> FnVerifier<'a> {
                                     if let Some(w) = &fd.where_clause {
                                         let goal = self.eval_spec_formula(w, &mut sub, None, None, false);
                                         self.check_vc(
-                                            "V012",
+                                            "V013",
                                             None,
                                             expr.span,
                                             &local_assump,
@@ -1305,7 +1305,7 @@ impl<'a> FnVerifier<'a> {
                         }
                         for inv in &s.invariants {
                             let goal = self.eval_spec_formula(inv, &mut sub, None, None, false);
-                            let code = if has_ghost_idx { "V012" } else { "V008" };
+                            let code = if has_ghost_idx { "V013" } else { "V008" };
                             self.check_vc(
                                 code,
                                 None,
@@ -1755,7 +1755,7 @@ impl<'a> FnVerifier<'a> {
                 None,
             );
         }
-        // 1b. R83: Verify callee Π-type dependent parameter types & `where` clauses (V012)!
+        // 1b. R83: Verify callee Π-type dependent parameter types & `where` clauses (V013)!
         for (p, av) in callee.params[param_start..].iter().zip(arg_vals.iter()) {
             self.check_dependent_ty(
                 av,
@@ -1769,7 +1769,7 @@ impl<'a> FnVerifier<'a> {
             if let Some(w) = &p.where_clause {
                 let goal = self.eval_spec_formula(w, &mut call_st, None, None, false);
                 self.check_vc(
-                    "V012",
+                    "V013",
                     None,
                     span,
                     &st.assumptions,
@@ -2004,7 +2004,7 @@ impl<'a> FnVerifier<'a> {
         if let Some(rv) = ret_val {
             exit_st.env.insert("result".into(), rv.clone());
         }
-        // 1b. R83: Check dependent return type & return `where` clause (V012)!
+        // 1b. R83: Check dependent return type & return `where` clause (V013)!
         if let Some(rv) = ret_val {
             let ret_ok_ty = match &self.func.ret.ty {
                 Ty::ErrorUnion { ok, .. } => ok.as_ref().clone(),
@@ -2025,7 +2025,7 @@ impl<'a> FnVerifier<'a> {
                 }
                 let goal = self.eval_spec_formula(w, &mut exit_st, Some(rv), None, false);
                 self.check_vc(
-                    "V012",
+                    "V013",
                     None,
                     span,
                     &st.assumptions,

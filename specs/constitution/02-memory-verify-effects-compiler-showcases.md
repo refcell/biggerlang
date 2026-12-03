@@ -692,3 +692,4 @@ pub fn payload_bytes(frames: Frames, src: [u8], k: usize) -> [u8] from src
 | V010 | normalization side condition |
 | V011 | `expect` |
 | V012 | `@bits` width |
+| V013 | dependent type obligation (Π/Σ/indexed refinement) |

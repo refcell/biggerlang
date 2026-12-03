@@ -1230,7 +1230,7 @@ Use = "use" Path ";" .   Path = Ident {"." Ident} .
 ConstDecl = "const" Ident ":" Type "=" Expr<f> ";" .
 TypeDecl = "type" Ident [TParams] "=" Type ["where" Expr<f>] ";" .
 StructDecl = "struct" Ident [TParams] "{" [List<Field>] {Invariant} "}" .
-Field = ["pub"] ["ghost"] Ident ":" Type .   Invariant = "invariant" Expr<f> ";" .
+Field = ["pub"] ["ghost"] Ident ":" Type ["where" Expr<f>] .   Invariant = "invariant" Expr<f> ";" .
 EnumDecl = "enum" Ident [TParams] "{" [List<Variant>] "}" .
 Variant = ".." Path | Ident ["(" Type ")"] .
 TraitDecl = "trait" Ident "{" {TraitItem} "}" .
@@ -1242,8 +1242,8 @@ FnItem = FnHead {Clause} (";" | Block) .
 FnHead = "fn" Ident [TParams] "(" [List<Param>] ")" [RetType] .
 LemmaItem = "lemma" Ident [TParams] "(" [List<Param>] ")" {Clause} (";" | Block) .
 TParams = "[" List<TParam> "]" .
-TParam = Ident [":" Path {"+" Path}] | "const" Ident ":" Type .
-Param = [Mode] Ident [":" Type] .   Mode = "inout" | "take" | "cap" .
+TParam = Ident [":" Path {"+" Path}] | "const" Ident ":" Type | "ghost" Ident ":" Type .
+Param = [Mode] Ident [":" Type] ["where" Expr<f>] .   Mode = "inout" | "take" | "cap" .
 Clause = "requires" Expr<t> | "ensures" ["err"] Expr<t> | "decreases" Expr<t> .
 ```
 
@@ -1253,8 +1253,8 @@ Clause = "requires" Expr<t> | "ensures" ["err"] Expr<t> | "decreases" Expr<t> .
 Type = TypeTerm ["!" TypeTerm] .
 TypeTerm = "?" TypeTerm | "[" Type [";" Expr<f>] "]" | NomType .
 NomType = Path ["[" List<TypeArg> "]"] .
-TypeArg = Type | IntLit | CharLit | "true" | "false" | "-" IntLit | "(" Expr<f> ")" .
-RetType = "->" ["inout" | "cap"] Type ["from" Ident] .
+TypeArg = Type | IntLit | CharLit | "true" | "false" | "-" IntLit | "(" Expr<f> ")" | ValueIndexExpr .
+RetType = "->" ["inout" | "cap"] ( "(" Ident ":" Type ["where" Expr<f>] ")" ["!" TypeTerm] | Type ["where" Expr<t>] ) ["from" Ident] .
 ```
 
 - `?T ! E` parses as `(?T) ! E`. Error unions do not nest, and `E` must be an enum.
@@ -1888,6 +1888,10 @@ fn check_capacity() -> bool {
     nonempty[4]()
 }
 ```
+
+## Dependent types (R83)
+
+Refinements generalize to value-indexed type families (`type Fin[ghost n: usize] = usize where self < n;`), dependent function telescopes (Π-types), and dependent struct fields (Σ-types) using the same `ghost` and `where` keywords. See [Dependent Types](./dependent-types) for QTT-0 erasure, telescope scoping (`T061`, `T063`), and Tier-1 verification (`V013`).
 
 At `nonempty[4]`, the const argument satisfies both bounds and the generic item can rely on `N > 0`. The following call instead fails at instantiation, not when its body executes:
 
@@ -3092,6 +3096,7 @@ Here the counterexample shows `out.count` going from `2` to `0` on a failure pat
 | **V010** | Normalization side condition | `0 <= b < 2^k` or `a*2^k < 2^W` fails for `(a << k) \| b`. Dependent goals are suppressed | `be16` with `<< 7`: `usize(lo) < 2^7` |
 | **V011** | `expect` | The VC of `.expect("why")` on `?T` or `T ! E` cannot be proved. The call traps at run time, and `bl audit` lists it | `r.push(take 10).expect("empty ring has room")` with a full ring |
 | **V012** | `@bits` width | A `@bits` function needs a bit-vector width beyond the supported limit (≤ 64, with spec `int` terms at `2W+2`) | `@bits` on a function that needs more than this |
+| **V013** | Dependent type obligation | A dependent parameter/return `where` clause, Σ-type field predicate, or value-indexed refinement (`Fin[n]`, `SliceOf[T, n]`) cannot be proved | Passing `xs.len` to a parameter of type `Fin[xs.len]` or constructing `Range { lo: 10, hi: 3 }` |
 
 ## Related codes
 
@@ -3100,6 +3105,8 @@ Here the counterexample shows `out.count` going from `2` to `0` on a failure pat
 | **G001–G006** | Ghost non-interference ([Contracts](/specs/verification/contracts#ghost-code-and-non-interference)) |
 | **G005** | A ghost or spec-only form in an executable `while` guard, `bound` or fuel `decreases`. Takes precedence over T062 |
 | **T062** | A `while` without `bound` has a `decreases` measure that is not executable and non-ghost |
+| **T061** | Forward or out-of-scope reference in a dependent Π-type parameter or Σ-type field telescope |
+| **T063** | Reading a QTT-0 erased `ghost` value-index parameter in executable code |
 | **P031** | `ensures err err == …`. The failure value is named `error` |
 
 ## Diagnostic ordering
@@ -4493,6 +4500,7 @@ Each row is one attack and the rule that resolved it, linked to the page that sp
 | R80 | Only non-blocking `Spsc` queues with linear ends. No `select` | A, C | [errors] |
 | R81 | Determinism rules D1–D15 | All | [DST] |
 | R82 | Floats under a canonical float mode, banned from specs, derives and map keys | None | [types] |
+| R83 | Decidable dependent types: QTT-0 `ghost` value-index params, Π-type param/return `where` & binders, Σ-type field `where`, `T061`/`T063`/`V013` | None | [dependent types](/specs/types/dependent-types) |
 
 ## Round-2 gate 1: grammar, types, compiler
 

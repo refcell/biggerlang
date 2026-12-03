@@ -147,6 +147,10 @@ fn check_capacity() -> bool {
 }
 ```
 
+## Dependent types (R83)
+
+Refinements generalize to value-indexed type families (`type Fin[ghost n: usize] = usize where self < n;`), dependent function telescopes (Π-types), and dependent struct fields (Σ-types) using the same `ghost` and `where` keywords. See [Dependent Types](./dependent-types) for QTT-0 erasure, telescope scoping (`T061`, `T063`), and Tier-1 verification (`V013`).
+
 At `nonempty[4]`, the const argument satisfies both bounds and the generic item can rely on `N > 0`. The following call instead fails at instantiation, not when its body executes:
 
 ```bl invalid
