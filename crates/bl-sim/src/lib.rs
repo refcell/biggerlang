@@ -497,7 +497,12 @@ impl<'a> Simulator<'a> {
             .ok_or_else(|| (self.current_job, f.span, format!("no body for '{}'", f.key)))?;
         let is_err_union = matches!(f.ret.ty, Ty::ErrorUnion { .. });
         match self.eval_block(body, &mut env, const_env) {
-            Control::Normal(v) | Control::Return(v) => {
+            Control::Normal(mut v) | Control::Return(mut v) => {
+                if let (Some(owner), Value::Struct { name, .. }) = (&f.owner_type, &mut v) {
+                    if name == "Self" {
+                        *name = owner.clone();
+                    }
+                }
                 if is_err_union {
                     Ok(Value::Ok(Box::new(v)))
                 } else {
@@ -1380,7 +1385,14 @@ impl<'a> Simulator<'a> {
                     };
                     let is_err = matches!(m.ret.ty, Ty::ErrorUnion { .. });
                     let out = match self.eval_block(body, &mut m_env, &cenv) {
-                        Control::Normal(v) | Control::Return(v) => {
+                        Control::Normal(mut v) | Control::Return(mut v) => {
+                            if let (Some(owner), Value::Struct { name: sn, .. }) =
+                                (&m.owner_type, &mut v)
+                            {
+                                if sn == "Self" {
+                                    *sn = owner.clone();
+                                }
+                            }
                             if is_err {
                                 Control::Normal(Value::Ok(Box::new(v)))
                             } else {
@@ -1655,6 +1667,42 @@ pub fn replay_simtrace(
             expected.test_id,
             expected.seed,
             expected.hash(),
+            actual.trace_hash
+        ));
+    }
+    Ok(actual)
+}
+
+/// Parse a `.simtrace` text artifact and verify bit-for-bit replay determinism (D14).
+pub fn replay_simtrace_text(
+    pkg: &Package,
+    mir: &MirProgram,
+    expected_text: &str,
+    faults: FaultConfig,
+) -> Result<SimResult, String> {
+    let header = expected_text
+        .lines()
+        .next()
+        .ok_or_else(|| "empty .simtrace file".to_string())?;
+    let mut source_hash: Option<u64> = None;
+    let mut seed: Option<u64> = None;
+    let mut test_id: Option<String> = None;
+    for tok in header.split_whitespace() {
+        if let Some(hex) = tok.strip_prefix("source=") {
+            source_hash = u64::from_str_radix(hex, 16).ok();
+        } else if let Some(s) = tok.strip_prefix("seed=") {
+            seed = s.parse::<u64>().ok();
+        } else if let Some(t) = tok.strip_prefix("test=") {
+            test_id = Some(t.to_string());
+        }
+    }
+    let test_id = test_id.ok_or_else(|| "missing test= in .simtrace header".to_string())?;
+    let seed = seed.ok_or_else(|| "missing seed= in .simtrace header".to_string())?;
+    let source_hash = source_hash.unwrap_or(0);
+    let actual = run_sim_test(pkg, mir, &test_id, seed, source_hash, faults);
+    if actual.trace.to_text() != expected_text {
+        return Err(format!(
+            "simtrace replay diverged for '{test_id}' seed {seed}: got hash {:016x}",
             actual.trace_hash
         ));
     }

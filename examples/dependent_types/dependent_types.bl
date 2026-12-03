@@ -1,0 +1,52 @@
+// BiggerLang v0.1 — R83 Dependent Types Showcase
+// Demonstrates value-indexed type families (QTT-0 ghost indices), Pi-types,
+// Sigma-types (dependent struct fields), and indexed views.
+
+pub type Fin[ghost n: usize] = usize where self < n;
+
+pub struct Range {
+    pub lo: usize,
+    pub hi: usize where lo <= hi,
+}
+
+pub struct BoundedIdx[ghost n: usize] {
+    pub idx: Fin[n],
+}
+
+pub view struct SliceOf[T, ghost n: usize] {
+    pub data: [T],
+    invariant self.data.len == n;
+}
+
+pub fn safe_get(xs: [u64], i: Fin[xs.len]) -> (r: u64 where r == xs[i]) {
+    xs[i]
+}
+
+pub fn clamp(x: usize, lo: usize, hi: usize where lo <= hi) -> (r: usize where lo <= r && r <= hi) {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+pub fn wrap_slice(xs: [u64]) -> SliceOf[u64, xs.len] from xs {
+    SliceOf[u64, xs.len] { data: xs }
+}
+
+@test
+fn dependent_types_roundtrip() {
+    let raw: [u64; 4] = [10, 20, 30, 40];
+    let s: [u64] = raw[0..4];
+    let sv = wrap_slice(s);
+    assert sv.data.len == 4;
+    let i: Fin[s.len] = clamp(99, 0, s.len - 1);
+    let _clamped = safe_get(s, i);
+    assert safe_get(s, 3) == 40;
+    let r = Range { lo: 2, hi: 9 };
+    assert r.hi - r.lo == 7;
+    let b = BoundedIdx[s.len] { idx: 1 };
+    assert safe_get(s, b.idx) == 20;
+}

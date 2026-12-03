@@ -1,0 +1,24 @@
+[package]
+name = "bl-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "bl"
+path = "src/main.rs"
+
+[dependencies]
+bl-ast = { path = "../bl-ast" }
+bl-codegen = { path = "../bl-codegen" }
+bl-diag = { path = "../bl-diag" }
+bl-fmt = { path = "../bl-fmt" }
+bl-hir = { path = "../bl-hir" }
+bl-mir = { path = "../bl-mir" }
+bl-parser = { path = "../bl-parser" }
+bl-sim = { path = "../bl-sim" }
+bl-typeck = { path = "../bl-typeck" }
+bl-verify = { path = "../bl-verify" }

@@ -10,6 +10,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "bl-cli"
+version = "0.1.0"
+dependencies = [
+ "bl-ast",
+ "bl-codegen",
+ "bl-diag",
+ "bl-fmt",
+ "bl-hir",
+ "bl-mir",
+ "bl-parser",
+ "bl-sim",
+ "bl-typeck",
+ "bl-verify",
+]
+
+[[package]]
+name = "bl-codegen"
+version = "0.1.0"
+dependencies = [
+ "bl-ast",
+ "bl-diag",
+ "bl-hir",
+ "bl-mir",
+ "bl-parser",
+ "bl-typeck",
+ "bl-verify",
+]
+
+[[package]]
 name = "bl-diag"
 version = "0.1.0"
 

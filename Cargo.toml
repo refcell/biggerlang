@@ -12,6 +12,7 @@ members = [
     "crates/bl-verify",
     "crates/bl-sim",
     "crates/bl-codegen",
+    "crates/bl-cli",
 ]
 
 [workspace.package]
