@@ -58,6 +58,7 @@ fn parses_entire_constitution_and_site_corpus() {
     let root = repo_root();
     let mut files = vec![
         root.join("specs/constitution/02-memory-verify-effects-compiler-showcases.md"),
+        root.join("README.md"),
     ];
     collect_md(&root.join("site/docs/pages"), &mut files);
 
@@ -90,8 +91,8 @@ fn parses_entire_constitution_and_site_corpus() {
         }
     }
     assert!(
-        total >= 97,
-        "expected at least 97 BiggerLang blocks in corpus, got {total}"
+        total >= 101,
+        "expected at least 101 BiggerLang blocks in corpus, got {total}"
     );
 }
 
