@@ -1,0 +1,46 @@
+# BiggerLang v0.1 Specification
+
+> A declarative, Go-fast, natively verifiable systems language built for humans and coding agents.
+
+- Agent skill guide: https://refcell.github.io/biggerlang/SKILL.md
+- Full concatenated specification: https://refcell.github.io/biggerlang/llms-full.txt
+- Canonical repository: https://github.com/refcell/biggerlang
+
+## Pages
+
+- [BiggerLang](https://refcell.github.io/biggerlang/index.md): A declarative, Go-fast, natively verifiable systems language built for humans and coding agents.
+- [Philosophy](https://refcell.github.io/biggerlang/philosophy.md): Why BiggerLang exists, the principles behind its design, and the trade-offs it makes on purpose.
+- [Specification Overview](https://refcell.github.io/biggerlang/specs/overview.md): Scope, structure, conformance rules and notation of the BiggerLang v0.1 language specification.
+- [Syntax Overview](https://refcell.github.io/biggerlang/specs/syntax/overview.md): The shape of BiggerLang's strictly LL(1) grammar — items, termination, struct-literal contexts, operator precedence and the static rules W1–W5.
+- [Lexical Structure](https://refcell.github.io/biggerlang/specs/syntax/lexical.md): Source encoding, comments, identifiers, the 50 reserved keywords, the closed @ token set, literals and punctuation of BiggerLang.
+- [Identifiers](https://refcell.github.io/biggerlang/specs/syntax/identifiers.md): How BiggerLang distinguishes user-defined names, reserved words, contextual names, paths, and built-in @ tokens.
+- [Variables and bindings](https://refcell.github.io/biggerlang/specs/syntax/variables.md): Declare initialized locals, destructure values, handle refutable patterns, and distinguish mutation from ownership transfer.
+- [Expressions](https://refcell.github.io/biggerlang/specs/syntax/expressions.md): Construct and select values, resolve bracket suffixes, and distinguish expression contexts from block statements.
+- [Operators](https://refcell.github.io/biggerlang/specs/syntax/operators.md): Read the precedence ladder, group restricted operator families, and choose checked, wrapping, or saturating arithmetic.
+- [Control flow](https://refcell.github.io/biggerlang/specs/syntax/control-flow.md): Select paths with if and match, bound loops, propagate errors, and attach cleanup to ordinary exits.
+- [Modules and Packages](https://refcell.github.io/biggerlang/specs/syntax/modules.md): Packages, the acyclic import graph, `use` declarations, visibility, attributes and the files that make up a BiggerLang project.
+- [Grammar](https://refcell.github.io/biggerlang/specs/syntax/grammar.md): The complete strictly LL(1) EBNF grammar of BiggerLang, its static well-formedness rules W1–W5, bracket rule R-INST and the FIRST/FOLLOW proof.
+- [Type System Overview](https://refcell.github.io/biggerlang/specs/types/overview.md): The shape of the BiggerLang type system — scalars, nominal data, parameter modes, checked arithmetic, refinements and comptime.
+- [Data Types](https://refcell.github.io/biggerlang/specs/types/data-types.md): Structs, linear and view structs, enums, option and error unions, arrays, strings, capabilities and refinement types in BiggerLang.
+- [Refinements](https://refcell.github.io/biggerlang/specs/types/refinements.md): Distinguish transparent aliases from checked nominal types, and understand how refinements interact with writes, exclusive loans, and const parameters.
+- [Generics and Traits](https://refcell.github.io/biggerlang/specs/types/generics-traits.md): Specify bracket instantiation, closed trait coherence, law proofs, and the transitive restriction on witness calls.
+- [Compile-Time Evaluation](https://refcell.github.io/biggerlang/specs/types/comptime.md): Define typed and hermetic compile-time evaluation, privacy-preserving reflection, closed derives, and deterministic compiler budgets.
+- [Ownership, Parameter Modes & Exclusivity](https://refcell.github.io/biggerlang/specs/memory/ownership.md): Normative specification of BiggerLang value semantics, parameter passing modes, zero-lifetime borrowing, and the static Law of Exclusivity.
+- [Views, Projections, Branded Handles & Collections](https://refcell.github.io/biggerlang/specs/memory/views-handles.md): Normative specification of second-class view structs, provenance-checked borrowed returns, lexical projections, arena pools with branded handles, and deterministic collections.
+- [Linear Resources, Defer State Machine & Allocation](https://refcell.github.io/biggerlang/specs/memory/linear-alloc.md): Normative specification of linear structs, the Owned/Reserved/ErrReserved cleanup state machine, the 64 KiB stack budget, single-binding NRVO, and in-place heap construction.
+- [Verification Overview](https://refcell.github.io/biggerlang/specs/verification/overview.md): How BiggerLang proves programs correct — proof tiers, the ban on assume, runtime contract checks, the VC cache, and certified check erasure.
+- [Contracts, Frames & Invariants](https://refcell.github.io/biggerlang/specs/verification/contracts.md): Normative semantics of requires, ensures, ensures err, old, the default failure frame, struct and deep element invariants, and ghost non-interference.
+- [SMT Core & Arithmetic](https://refcell.github.io/biggerlang/specs/verification/smt-core.md): The decidable verification core — exact int specs, LIA and @bits encodings, unsigned normalization, spec calls, @sum/@count axioms, bounded quantifiers, and recursive ghost proofs with @fuel.
+- [Verification Diagnostics](https://refcell.github.io/biggerlang/specs/verification/diagnostics.md): The agent-actionable counterexample JSON format and the complete V001–V012 verification error reference.
+- [Errors, Capabilities & Concurrency](https://refcell.github.io/biggerlang/specs/concurrency/errors-caps.md): Explicit failure, sealed authority, structured jobs, bounded channels, and host-driven execution.
+- [Deterministic Simulation Testing](https://refcell.github.io/biggerlang/specs/concurrency/dst.md): Bit-for-bit reproducible scheduling, capability models, fault injection, traces, and replay.
+- [Showcase conformance gate](https://refcell.github.io/biggerlang/specs/showcase/overview.md): The three reference programs, their required checks, and the first diagnostic each of 23 single-fault mutants must produce.
+- [Bounded ring buffer](https://refcell.github.io/biggerlang/specs/showcase/ringbuf.md): A fixed-capacity FIFO with checked slot arithmetic, ordered postconditions, and unchanged state on failure.
+- [Ledger transfer](https://refcell.github.io/biggerlang/specs/showcase/ledger.md): A bounded ledger that separates authorization, journaling, and balance mutation, with a proof of conservation.
+- [Bounded frame parser](https://refcell.github.io/biggerlang/specs/showcase/frame-parser.md): Decode a byte stream into bounded spans, preserve a usable prefix on failure, and return payloads without storing references.
+- [Built-ins & Standard Library](https://refcell.github.io/biggerlang/specs/stdlib.md): The closed intrinsic set, prelude types, checked conversions, collections, allocation, pools, and channels.
+- [Compiler architecture](https://refcell.github.io/biggerlang/compiler/architecture.md): The forward frontend, package interfaces, checked MIR, generic ABI, and publication budgets for a runnable debug build.
+- [Agent token benchmark](https://refcell.github.io/biggerlang/compiler/agent-tokens.md): Exact token counts for three matched systems programs, and the design goal of fewer tokens to reach verified code.
+- [Compiler tooling and implementation roadmap](https://refcell.github.io/biggerlang/compiler/tooling.md): The specified bl command surface, proof and audit outputs, deterministic test modes, and proposed implementation gates through v1.0.
+- [Research & Adversarial Debates](https://refcell.github.io/biggerlang/research/debates.md): How a multi-model research swarm, three competing architectures and layered red-team audits produced the BiggerLang v0.1 Constitution, and why each winning rule survived.
+- [Adversarial Resolution Ledger](https://refcell.github.io/biggerlang/research/ledger.md): Every adversarial finding against the BiggerLang v0.1 proposals (R01–R82), the Round-2 gate blockers (G1, G2), the final cross-part patches (F01–F13), and the rule that resolved each one.
