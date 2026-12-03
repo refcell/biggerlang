@@ -540,12 +540,20 @@ impl<'a> Parser<'a> {
         let name = self.parse_ident()?;
         self.expect(TokenKind::Colon)?;
         let ty = self.parse_type()?;
-        let end = ty.span();
+        let mut end = ty.span();
+        let where_clause = if self.accept(TokenKind::KwWhere)?.is_some() {
+            let pred = self.parse_expr(false)?;
+            end = pred.span;
+            Some(pred)
+        } else {
+            None
+        };
         Ok(FieldDecl {
             is_pub,
             is_ghost,
             name,
             ty,
+            where_clause,
             span: start.merge(end),
         })
     }
@@ -916,7 +924,7 @@ impl<'a> Parser<'a> {
             return Ok(Vec::new());
         }
         let params = self.parse_list(
-            |k| matches!(k, TokenKind::KwConst | TokenKind::Ident),
+            |k| matches!(k, TokenKind::KwConst | TokenKind::KwGhost | TokenKind::Ident),
             |p| p.parse_tparam(),
             false,
         )?;
@@ -931,6 +939,13 @@ impl<'a> Parser<'a> {
             let ty = self.parse_type()?;
             let span = kw.span.merge(ty.span());
             return Ok(TParam::Const { name, ty, span });
+        }
+        if let Some(kw) = self.accept(TokenKind::KwGhost)? {
+            let name = self.parse_ident()?;
+            self.expect(TokenKind::Colon)?;
+            let ty = self.parse_type()?;
+            let span = kw.span.merge(ty.span());
+            return Ok(TParam::Ghost { name, ty, span });
         }
         let name = self.parse_ident()?;
         let mut end = name.span;
@@ -965,11 +980,19 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let where_clause = if self.accept(TokenKind::KwWhere)?.is_some() {
+            let pred = self.parse_expr(false)?;
+            end = pred.span;
+            Some(pred)
+        } else {
+            None
+        };
         Ok(Param {
             mode,
             explicit_mode,
             name,
             ty,
+            where_clause,
             span: start.merge(end),
         })
     }
@@ -987,8 +1010,35 @@ impl<'a> Parser<'a> {
             }
             _ => RetMode::Value,
         };
-        let ty = self.parse_type()?;
-        let mut end = ty.span();
+        let (binder, ty, mut end, mut where_clause) =
+            if self.accept(TokenKind::LParen)?.is_some() {
+                let b = self.parse_ident()?;
+                self.expect(TokenKind::Colon)?;
+                let inner_ty = self.parse_type()?;
+                let wc = if self.accept(TokenKind::KwWhere)?.is_some() {
+                    Some(self.parse_expr(false)?)
+                } else {
+                    None
+                };
+                let mut e = self.expect(TokenKind::RParen)?.span;
+                let full_ty = if self.accept(TokenKind::Bang)?.is_some() {
+                    let err_ty = self.parse_type_term()?;
+                    e = err_ty.span();
+                    let span = inner_ty.span().merge(e);
+                    TypeExpr::ErrorUnion {
+                        ok: Box::new(inner_ty),
+                        err: Box::new(err_ty),
+                        span,
+                    }
+                } else {
+                    inner_ty
+                };
+                (Some(b), full_ty, e, wc)
+            } else {
+                let t = self.parse_type()?;
+                let e = t.span();
+                (None, t, e, None)
+            };
         let origin = if self.accept(TokenKind::KwFrom)?.is_some() {
             let id = self.parse_ident()?;
             if !params.iter().any(|p| p.name.name == id.name) {
@@ -1003,10 +1053,17 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        if where_clause.is_none() && self.accept(TokenKind::KwWhere)?.is_some() {
+            let pred = self.parse_expr(false)?;
+            end = pred.span;
+            where_clause = Some(pred);
+        }
         Ok(RetType {
             mode,
+            binder,
             ty,
             origin,
+            where_clause,
             span: arrow.span.merge(end),
         })
     }
@@ -1088,6 +1145,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_type_arg(&mut self) -> Result<TypeArg, Diagnostic> {
+        if self.kind() == TokenKind::Ident {
+            let nom = self.parse_nom_type()?;
+            if nom.args.is_empty() && is_type_arg_binop(self.kind()) {
+                let prefix = path_to_expr(&nom.path);
+                let e = self.parse_expr_with_prefix(false, Some(prefix))?;
+                return Ok(TypeArg::ConstExpr(e));
+            }
+            return Ok(TypeArg::Type(TypeExpr::Nom(nom)));
+        }
         if is_type_start(self.kind()) {
             return Ok(TypeArg::Type(self.parse_type()?));
         }
@@ -1102,6 +1168,14 @@ impl<'a> Parser<'a> {
                 let raw = self.text(t).to_string();
                 let v = parse_int_literal(&raw)
                     .map_err(|e| self.err("L003", e, t.span))?;
+                if is_type_arg_binop(self.kind()) {
+                    let prefix = Expr {
+                        kind: ExprKind::Lit(Literal::Int(v, raw)),
+                        span: t.span,
+                    };
+                    let e = self.parse_expr_with_prefix(false, Some(prefix))?;
+                    return Ok(TypeArg::ConstExpr(e));
+                }
                 Ok(TypeArg::IntLit(v as i128, raw, t.span))
             }
             TokenKind::CharLit => {
@@ -2529,6 +2603,37 @@ fn is_type_arg_start(k: TokenKind) -> bool {
                 | TokenKind::Minus
                 | TokenKind::LParen
         )
+}
+
+fn is_type_arg_binop(k: TokenKind) -> bool {
+    matches!(
+        k,
+        TokenKind::Plus
+            | TokenKind::Minus
+            | TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Percent
+    )
+}
+
+fn path_to_expr(path: &Path) -> Expr {
+    let mut iter = path.segments.iter();
+    let first = iter.next().expect("non-empty path");
+    let mut e = Expr {
+        kind: ExprKind::Ident(first.clone()),
+        span: first.span,
+    };
+    for seg in iter {
+        let span = e.span.merge(seg.span);
+        e = Expr {
+            kind: ExprKind::Field {
+                base: Box::new(e),
+                field: seg.clone(),
+            },
+            span,
+        };
+    }
+    e
 }
 
 fn is_lit_pat_start(k: TokenKind) -> bool {

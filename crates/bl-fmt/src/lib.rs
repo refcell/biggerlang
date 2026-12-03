@@ -164,6 +164,10 @@ impl<'a> Formatter<'a> {
             self.out.push_str(&f.name.name);
             self.out.push_str(": ");
             self.out.push_str(&fmt_type(&f.ty));
+            if let Some(w) = &f.where_clause {
+                self.out.push_str(" where ");
+                self.out.push_str(&self.fmt_expr(w, self.indent));
+            }
             self.out.push_str(",\n");
         }
         for inv in &s.invariants {
@@ -948,6 +952,7 @@ fn fmt_tparams(tps: &[TParam]) -> String {
                 }
             }
             TParam::Const { name, ty, .. } => format!("const {}: {}", name.name, fmt_type(ty)),
+            TParam::Ghost { name, ty, .. } => format!("ghost {}: {}", name.name, fmt_type(ty)),
         })
         .collect();
     format!("[{}]", parts.join(", "))
@@ -964,6 +969,16 @@ fn fmt_param(p: &Param) -> String {
         s.push_str(": ");
         s.push_str(&fmt_type(ty));
     }
+    if let Some(w) = &p.where_clause {
+        let mut diags = Vec::new();
+        let f = Formatter {
+            out: String::new(),
+            indent: 0,
+            diags: &mut diags,
+        };
+        s.push_str(" where ");
+        s.push_str(&f.fmt_expr(w, 0));
+    }
     s
 }
 
@@ -974,10 +989,55 @@ fn fmt_ret_type(r: &RetType) -> String {
         RetMode::Inout => s.push_str("inout "),
         RetMode::Cap => s.push_str("cap "),
     }
-    s.push_str(&fmt_type(&r.ty));
-    if let Some(o) = &r.origin {
-        s.push_str(" from ");
-        s.push_str(&o.name);
+    let fmt_w = |w: &Expr| {
+        let mut diags = Vec::new();
+        let f = Formatter {
+            out: String::new(),
+            indent: 0,
+            diags: &mut diags,
+        };
+        f.fmt_expr(w, 0)
+    };
+    if let Some(b) = &r.binder {
+        match &r.ty {
+            TypeExpr::ErrorUnion { ok, err, .. } => {
+                s.push('(');
+                s.push_str(&b.name);
+                s.push_str(": ");
+                s.push_str(&fmt_type(ok));
+                if let Some(w) = &r.where_clause {
+                    s.push_str(" where ");
+                    s.push_str(&fmt_w(w));
+                }
+                s.push_str(") ! ");
+                s.push_str(&fmt_type(err));
+            }
+            _ => {
+                s.push('(');
+                s.push_str(&b.name);
+                s.push_str(": ");
+                s.push_str(&fmt_type(&r.ty));
+                if let Some(w) = &r.where_clause {
+                    s.push_str(" where ");
+                    s.push_str(&fmt_w(w));
+                }
+                s.push(')');
+            }
+        }
+        if let Some(o) = &r.origin {
+            s.push_str(" from ");
+            s.push_str(&o.name);
+        }
+    } else {
+        s.push_str(&fmt_type(&r.ty));
+        if let Some(o) = &r.origin {
+            s.push_str(" from ");
+            s.push_str(&o.name);
+        }
+        if let Some(w) = &r.where_clause {
+            s.push_str(" where ");
+            s.push_str(&fmt_w(w));
+        }
     }
     s
 }

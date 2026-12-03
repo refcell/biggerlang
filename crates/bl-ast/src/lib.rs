@@ -154,6 +154,7 @@ pub struct FieldDecl {
     pub is_ghost: bool,
     pub name: Ident,
     pub ty: TypeExpr,
+    pub where_clause: Option<Expr>,
     pub span: Span,
 }
 
@@ -274,6 +275,12 @@ pub enum TParam {
         ty: TypeExpr,
         span: Span,
     },
+    /// QTT-0 erased dependent value-index parameter (`ghost n: usize`, R83).
+    Ghost {
+        name: Ident,
+        ty: TypeExpr,
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -301,6 +308,7 @@ pub struct Param {
     pub explicit_mode: bool,
     pub name: Ident,
     pub ty: Option<TypeExpr>,
+    pub where_clause: Option<Expr>,
     pub span: Span,
 }
 
@@ -314,8 +322,10 @@ pub enum RetMode {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RetType {
     pub mode: RetMode,
+    pub binder: Option<Ident>,
     pub ty: TypeExpr,
     pub origin: Option<Ident>,
+    pub where_clause: Option<Expr>,
     pub span: Span,
 }
 

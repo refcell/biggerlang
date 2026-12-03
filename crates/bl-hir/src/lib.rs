@@ -320,6 +320,7 @@ fn subst_ty_arg(
 pub struct ResolvedTParam {
     pub name: String,
     pub is_const: bool,
+    pub is_ghost_index: bool,
     pub const_ty: Option<Ty>,
     pub bounds: Vec<String>,
     pub span: Span,
@@ -351,6 +352,8 @@ pub struct ResolvedField {
     pub is_ghost: bool,
     pub name: String,
     pub ty: Ty,
+    pub ty_ast: Option<TypeExpr>,
+    pub where_clause: Option<Expr>,
     pub span: Span,
 }
 
@@ -414,14 +417,19 @@ pub struct ResolvedParam {
     pub mode: Mode,
     pub name: String,
     pub ty: Ty,
+    pub ty_ast: Option<TypeExpr>,
+    pub where_clause: Option<Expr>,
     pub span: Span,
 }
 
 #[derive(Debug, Clone)]
 pub struct ResolvedRet {
     pub mode: RetMode,
+    pub binder: Option<String>,
     pub ty: Ty,
+    pub ty_ast: Option<TypeExpr>,
     pub origin: Option<String>,
+    pub where_clause: Option<Expr>,
     pub span: Span,
 }
 
@@ -664,7 +672,7 @@ pub fn build_subst_maps(
     let mut ty_map = BTreeMap::new();
     let mut const_map = BTreeMap::new();
     for (tp, arg) in tparams.iter().zip(targs.iter()) {
-        if tp.is_const {
+        if tp.is_const || tp.is_ghost_index {
             if let TyArg::Const(c) = arg {
                 const_map.insert(tp.name.clone(), c.clone());
             }
@@ -850,6 +858,8 @@ pub fn resolve_package(
                 is_ghost: f.is_ghost,
                 name: f.name.name.clone(),
                 ty,
+                ty_ast: Some(f.ty.clone()),
+                where_clause: f.where_clause.clone(),
                 span: f.span,
             });
         }
@@ -1096,6 +1106,7 @@ fn resolve_tparams(pkg: &Package, tparams: &[TParam], diags: &mut DiagBag) -> Ve
             TParam::Type { name, bounds, span } => out.push(ResolvedTParam {
                 name: name.name.clone(),
                 is_const: false,
+                is_ghost_index: false,
                 const_ty: None,
                 bounds: bounds.iter().map(|b| b.dotted()).collect(),
                 span: *span,
@@ -1105,6 +1116,18 @@ fn resolve_tparams(pkg: &Package, tparams: &[TParam], diags: &mut DiagBag) -> Ve
                 out.push(ResolvedTParam {
                     name: name.name.clone(),
                     is_const: true,
+                    is_ghost_index: false,
+                    const_ty: Some(cty),
+                    bounds: Vec::new(),
+                    span: *span,
+                });
+            }
+            TParam::Ghost { name, ty, span } => {
+                let cty = resolve_type_expr(pkg, ty, None, &BTreeSet::new(), diags);
+                out.push(ResolvedTParam {
+                    name: name.name.clone(),
+                    is_const: false,
+                    is_ghost_index: true,
                     const_ty: Some(cty),
                     bounds: Vec::new(),
                     span: *span,
@@ -1146,6 +1169,8 @@ fn resolve_fn(
             mode: p.mode,
             name: p.name.name.clone(),
             ty,
+            ty_ast: p.ty.clone(),
+            where_clause: p.where_clause.clone(),
             span: p.span,
         });
     }
@@ -1153,15 +1178,21 @@ fn resolve_fn(
     let ret = if let Some(r) = &f.ret {
         ResolvedRet {
             mode: r.mode,
+            binder: r.binder.as_ref().map(|b| b.name.clone()),
             ty: resolve_type_expr(pkg, &r.ty, self_ty, &tparam_names, diags),
+            ty_ast: Some(r.ty.clone()),
             origin: r.origin.as_ref().map(|o| o.name.clone()),
+            where_clause: r.where_clause.clone(),
             span: r.span,
         }
     } else {
         ResolvedRet {
             mode: RetMode::Value,
+            binder: None,
             ty: Ty::Void,
+            ty_ast: None,
             origin: None,
+            where_clause: None,
             span: f.span,
         }
     };
@@ -1237,6 +1268,8 @@ fn resolve_lemma(
                 mode: p.mode,
                 name: p.name.name.clone(),
                 ty,
+                ty_ast: p.ty.clone(),
+                where_clause: p.where_clause.clone(),
                 span: p.span,
             }
         })
@@ -1339,43 +1372,61 @@ pub fn resolve_nom_type(
         return Ty::TypeParam(name);
     }
 
+    // Look up target generic parameters FIRST so value-index (`ghost`/`const`) args
+    // like `Fin[xs.len]` or `Fin[limit]` are NOT falsely resolved as type names (R83).
+    let target_tparams: Option<&[ResolvedTParam]> = pkg
+        .structs
+        .get(&name)
+        .map(|s| s.tparams.as_slice())
+        .or_else(|| pkg.enums.get(&name).map(|e| e.tparams.as_slice()))
+        .or_else(|| pkg.types.get(&name).map(|t| t.tparams.as_slice()));
+
     let resolved_args: Vec<TyArg> = nom
         .args
         .iter()
-        .map(|arg| match arg {
-            TypeArg::Type(te) => {
-                // Bare path could be a const parameter or top-level const.
-                if let TypeExpr::Nom(n) = te {
-                    if n.args.is_empty() {
-                        let nm = n.path.dotted();
-                        if let Some(c) = pkg.consts.get(&nm) {
-                            return TyArg::Const(c.val.clone());
-                        }
-                        if tparams.contains(&nm)
-                            && !pkg.structs.contains_key(&nm)
-                            && !pkg.enums.contains_key(&nm)
-                            && !pkg.types.contains_key(&nm)
-                            && nm != "T"
-                            && nm != "K"
-                            && nm != "V"
-                            && nm != "E"
-                        {
-                            // Keep as type param unless const; const checks refine later.
+        .enumerate()
+        .map(|(idx, arg)| {
+            let expects_value_arg = target_tparams
+                .and_then(|tps| tps.get(idx))
+                .is_some_and(|tp| tp.is_const || tp.is_ghost_index);
+            match arg {
+                TypeArg::Type(te) => {
+                    if expects_value_arg {
+                        if let TypeExpr::Nom(n) = te {
+                            if n.args.is_empty() {
+                                let nm = n.path.dotted();
+                                if let Some(c) = pkg.consts.get(&nm) {
+                                    return TyArg::Const(c.val.clone());
+                                }
+                                if tparams.contains(&nm) {
+                                    return TyArg::Const(ConstVal::Param(nm));
+                                }
+                                return TyArg::Const(ConstVal::Expr(nm));
+                            }
                         }
                     }
+                    // Bare path could still be a top-level const (e.g. `Spsc[u32, MAX]`).
+                    if let TypeExpr::Nom(n) = te {
+                        if n.args.is_empty() {
+                            let nm = n.path.dotted();
+                            if let Some(c) = pkg.consts.get(&nm) {
+                                return TyArg::Const(c.val.clone());
+                            }
+                        }
+                    }
+                    TyArg::Type(resolve_type_expr(pkg, te, self_ty, tparams, diags))
                 }
-                TyArg::Type(resolve_type_expr(pkg, te, self_ty, tparams, diags))
+                TypeArg::ConstExpr(e) => {
+                    let mut eval = ComptimeEval::with_params(pkg, tparams);
+                    let v = eval
+                        .eval_expr(e)
+                        .unwrap_or_else(|_| ConstVal::Expr(expr_compact(e)));
+                    TyArg::Const(v)
+                }
+                TypeArg::IntLit(v, _, _) => TyArg::Const(ConstVal::Int(*v)),
+                TypeArg::CharLit(c, _, _) => TyArg::Const(ConstVal::Int(*c as i128)),
+                TypeArg::BoolLit(b, _) => TyArg::Const(ConstVal::Bool(*b)),
             }
-            TypeArg::ConstExpr(e) => {
-                let mut eval = ComptimeEval::with_params(pkg, tparams);
-                let v = eval
-                    .eval_expr(e)
-                    .unwrap_or_else(|_| ConstVal::Expr(expr_compact(e)));
-                TyArg::Const(v)
-            }
-            TypeArg::IntLit(v, _, _) => TyArg::Const(ConstVal::Int(*v)),
-            TypeArg::CharLit(c, _, _) => TyArg::Const(ConstVal::Int(*c as i128)),
-            TypeArg::BoolLit(b, _) => TyArg::Const(ConstVal::Bool(*b)),
         })
         .collect();
 
@@ -1395,14 +1446,17 @@ pub fn resolve_nom_type(
         };
     }
     if let Some(t) = pkg.types.get(&name) {
-        if t.refinement.is_some() {
+        let fixed_args = coerce_targs_to_params(&t.tparams, resolved_args);
+        let (ty_map, const_map) = build_subst_maps(&t.tparams, &fixed_args);
+        let subst_base = t.base_ty.subst(&ty_map, &const_map);
+        if t.refinement.is_some() || !t.tparams.is_empty() {
             return Ty::Refinement {
                 name,
-                base: Box::new(t.base_ty.clone()),
-                targs: resolved_args,
+                base: Box::new(subst_base),
+                targs: fixed_args,
             };
         }
-        return t.base_ty.clone();
+        return subst_base;
     }
     if pkg.caps.contains_key(&name) {
         return Ty::Cap { name };
@@ -1452,7 +1506,7 @@ fn coerce_targs_to_params(params: &[ResolvedTParam], args: Vec<TyArg>) -> Vec<Ty
     args.into_iter()
         .enumerate()
         .map(|(i, a)| {
-            if params.get(i).is_some_and(|p| p.is_const) {
+            if params.get(i).is_some_and(|p| p.is_const || p.is_ghost_index) {
                 match a {
                     TyArg::Type(Ty::TypeParam(n)) => TyArg::Const(ConstVal::Param(n)),
                     other => other,

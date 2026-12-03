@@ -170,7 +170,7 @@ impl<'a> FnVerifier<'a> {
             .iter()
             .chain(self.func.tparams.iter())
         {
-            if tp.is_const {
+            if tp.is_const || tp.is_ghost_index {
                 let cty = tp.const_ty.clone().unwrap_or(Ty::Usize);
                 let term = Term::var(tp.name.clone());
                 self.assume_type_bounds(&term, &cty, &mut st.assumptions);
@@ -182,8 +182,13 @@ impl<'a> FnVerifier<'a> {
         // 3. Bind function parameters (with integer bounds + struct invariants).
         for p in &self.func.params {
             let sv = self.fresh_sym_for_ty(&p.name, &p.ty, &mut st);
+            self.assume_dependent_ty(&sv, &p.ty, p.ty_ast.as_ref(), &mut st);
             st.env.insert(p.name.clone(), sv);
             st.types.insert(p.name.clone(), p.ty.clone());
+            if let Some(w) = &p.where_clause {
+                let f = self.eval_spec_formula(w, &mut st, None, None, false);
+                st.assumptions.push(f);
+            }
         }
 
         // Snapshot `old(...)` state BEFORE body execution!
@@ -455,6 +460,237 @@ impl<'a> FnVerifier<'a> {
         }
     }
 
+    /// R83: Assume dependent index / refinement / Σ-field predicates for `sv` of type `ty`.
+    fn assume_dependent_ty(
+        &self,
+        sv: &SymVal,
+        ty: &Ty,
+        ty_ast: Option<&TypeExpr>,
+        st: &mut SymState,
+    ) {
+        match ty {
+            Ty::Refinement { name, targs, .. } => {
+                if let Some(tinfo) = self.pkg.types.get(name) {
+                    if let Some(pred) = &tinfo.refinement {
+                        let mut sub = st.clone();
+                        self.bind_dependent_tparams(&tinfo.tparams, targs, ty_ast, st, &mut sub);
+                        sub.env.insert("self".into(), sv.clone());
+                        let f = self.eval_spec_formula(pred, &mut sub, None, None, false);
+                        st.assumptions.push(f);
+                    }
+                }
+            }
+            Ty::Struct { name, targs, .. } => {
+                if let Some(s) = self.pkg.structs.get(name) {
+                    let has_dep = s.tparams.iter().any(|tp| tp.is_ghost_index)
+                        || s.fields.iter().any(|f| {
+                            f.where_clause.is_some() || matches!(f.ty, Ty::Refinement { .. })
+                        });
+                    if !has_dep {
+                        return;
+                    }
+                    let mut sub = st.clone();
+                    self.bind_dependent_tparams(&s.tparams, targs, ty_ast, st, &mut sub);
+                    sub.env.insert("self".into(), sv.clone());
+                    let (tm, cm) = build_subst_maps(&s.tparams, targs);
+                    if let SymVal::Struct { fields, .. } = sv {
+                        for f in &s.fields {
+                            if let Some(fv) = fields.get(&f.name) {
+                                let fty = f.ty.subst(&tm, &cm);
+                                self.assume_dependent_ty(fv, &fty, f.ty_ast.as_ref(), &mut sub);
+                                sub.env.insert(f.name.clone(), fv.clone());
+                                if let Some(w) = &f.where_clause {
+                                    let wf = self.eval_spec_formula(w, &mut sub, None, None, false);
+                                    sub.assumptions.push(wf);
+                                }
+                            }
+                        }
+                    }
+                    for inv in &s.invariants {
+                        let f = self.eval_spec_formula(inv, &mut sub, None, None, false);
+                        sub.assumptions.push(f);
+                    }
+                    let base_len = st.assumptions.len();
+                    for a in sub.assumptions.into_iter().skip(base_len) {
+                        st.assumptions.push(a);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// R83: Verify dependent type obligations (value-indexed refinements & Σ-types) with `V012`.
+    #[allow(clippy::too_many_arguments)]
+    fn check_dependent_ty(
+        &mut self,
+        sv: &SymVal,
+        ty: &Ty,
+        ty_ast: Option<&TypeExpr>,
+        scope_st: &SymState,
+        assumptions: &[Formula],
+        span: Span,
+        ctx: &str,
+    ) {
+        match ty {
+            Ty::Refinement { name, targs, .. } => {
+                if let Some(tinfo) = self.pkg.types.get(name).cloned() {
+                    if let Some(pred) = &tinfo.refinement {
+                        let mut sub = scope_st.clone();
+                        self.bind_dependent_tparams(&tinfo.tparams, targs, ty_ast, scope_st, &mut sub);
+                        sub.env.insert("self".into(), sv.clone());
+                        let goal = self.eval_spec_formula(pred, &mut sub, None, None, false);
+                        self.check_vc(
+                            "V012",
+                            None,
+                            span,
+                            assumptions,
+                            &goal,
+                            format!(
+                                "dependent type '{}' predicate may not hold for {ctx}",
+                                ty.display()
+                            ),
+                            None,
+                        );
+                    }
+                }
+            }
+            Ty::Struct { name, targs, .. } => {
+                if let Some(s) = self.pkg.structs.get(name).cloned() {
+                    let has_dep = s.tparams.iter().any(|tp| tp.is_ghost_index)
+                        || s.fields.iter().any(|f| {
+                            f.where_clause.is_some() || matches!(f.ty, Ty::Refinement { .. })
+                        });
+                    if !has_dep {
+                        return;
+                    }
+                    let mut sub = scope_st.clone();
+                    self.bind_dependent_tparams(&s.tparams, targs, ty_ast, scope_st, &mut sub);
+                    sub.env.insert("self".into(), sv.clone());
+                    let (tm, cm) = build_subst_maps(&s.tparams, targs);
+                    let mut local_assump = assumptions.to_vec();
+                    if let SymVal::Struct { fields, .. } = sv {
+                        for f in &s.fields {
+                            if let Some(fv) = fields.get(&f.name) {
+                                let fty = f.ty.subst(&tm, &cm);
+                                self.check_dependent_ty(
+                                    fv,
+                                    &fty,
+                                    f.ty_ast.as_ref(),
+                                    &sub,
+                                    &local_assump,
+                                    span,
+                                    &format!("{}.{}.{}", ctx, s.name, f.name),
+                                );
+                                sub.env.insert(f.name.clone(), fv.clone());
+                                if let Some(w) = &f.where_clause {
+                                    let goal = self.eval_spec_formula(w, &mut sub, None, None, false);
+                                    self.check_vc(
+                                        "V012",
+                                        None,
+                                        span,
+                                        &local_assump,
+                                        &goal,
+                                        format!(
+                                            "dependent field '{}.{}' where clause may not hold",
+                                            s.name, f.name
+                                        ),
+                                        None,
+                                    );
+                                    local_assump.push(goal);
+                                }
+                            }
+                        }
+                    }
+                    if s.tparams.iter().any(|tp| tp.is_ghost_index) {
+                        for inv in &s.invariants {
+                            let goal = self.eval_spec_formula(inv, &mut sub, None, None, false);
+                            self.check_vc(
+                                "V012",
+                                None,
+                                span,
+                                &local_assump,
+                                &goal,
+                                format!(
+                                    "indexed struct '{}' invariant may not hold for {ctx}",
+                                    s.name
+                                ),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn bind_dependent_tparams(
+        &self,
+        tparams: &[ResolvedTParam],
+        targs: &[TyArg],
+        ty_ast: Option<&TypeExpr>,
+        eval_st: &SymState,
+        target_st: &mut SymState,
+    ) {
+        let ast_args: Option<&[TypeArg]> = ty_ast.and_then(|te| match te {
+            TypeExpr::Nom(nom) => Some(nom.args.as_slice()),
+            TypeExpr::ErrorUnion { ok, .. } => match ok.as_ref() {
+                TypeExpr::Nom(nom) => Some(nom.args.as_slice()),
+                _ => None,
+            },
+            _ => None,
+        });
+        for (idx, tp) in tparams.iter().enumerate() {
+            if !(tp.is_const || tp.is_ghost_index) {
+                continue;
+            }
+            let term = if let Some(arg) = ast_args.and_then(|a| a.get(idx)) {
+                self.eval_type_arg_term(arg, eval_st)
+            } else if let Some(TyArg::Const(c)) = targs.get(idx) {
+                self.const_to_term(c, eval_st)
+            } else {
+                Term::var(tp.name.clone())
+            };
+            target_st.env.insert(tp.name.clone(), SymVal::Scalar(term));
+        }
+    }
+
+    fn eval_type_arg_term(&self, arg: &TypeArg, st: &SymState) -> Term {
+        match arg {
+            TypeArg::IntLit(n, _, _) => Term::c(*n),
+            TypeArg::CharLit(c, _, _) => Term::c(*c as i128),
+            TypeArg::BoolLit(b, _) => Term::c(i128::from(*b)),
+            TypeArg::ConstExpr(e) => {
+                let mut tmp = st.clone();
+                self.eval_spec_term(e, &mut tmp, None, None, false)
+            }
+            TypeArg::Type(TypeExpr::Nom(nom)) if nom.args.is_empty() => {
+                let mut iter = nom.path.segments.iter();
+                if let Some(first) = iter.next() {
+                    let mut expr = Expr {
+                        kind: ExprKind::Ident(first.clone()),
+                        span: first.span,
+                    };
+                    for seg in iter {
+                        let span = expr.span.merge(seg.span);
+                        expr = Expr {
+                            kind: ExprKind::Field {
+                                base: Box::new(expr),
+                                field: seg.clone(),
+                            },
+                            span,
+                        };
+                    }
+                    let mut tmp = st.clone();
+                    return self.eval_spec_term(&expr, &mut tmp, None, None, false);
+                }
+                Term::c(0)
+            }
+            _ => Term::c(0),
+        }
+    }
+
     fn assume_struct_invariant(&self, struct_name: &str, sv: &SymVal, st: &mut SymState) {
         let Some(s) = self.pkg.structs.get(struct_name) else {
             return;
@@ -569,7 +805,23 @@ impl<'a> FnVerifier<'a> {
                         )
                     })
                     .unwrap_or_else(|| self.infer_expr_ty(init, st));
+                if let Some(t_ast) = ty {
+                    let assump_snap = st.assumptions.clone();
+                    self.check_dependent_ty(
+                        &val,
+                        &val_ty,
+                        Some(t_ast),
+                        st,
+                        &assump_snap,
+                        init.span,
+                        "let binding",
+                    );
+                }
+                let val_for_dep = val.clone();
                 self.bind_sym_pattern(pattern, val, &val_ty, st);
+                if let Some(t_ast) = ty {
+                    self.assume_dependent_ty(&val_for_dep, &val_ty, Some(t_ast), st);
+                }
                 ExecFlow::Normal(None)
             }
             Stmt::Var {
@@ -912,6 +1164,24 @@ impl<'a> FnVerifier<'a> {
             }
             ExprKind::DotIdent(id) => SymVal::EnumTag(Term::c(self.tag_of(&id.name))),
             ExprKind::Paren(e) => self.exec_expr(e, st),
+            ExprKind::ArrayList(elems) => {
+                let len_term = Term::c(elems.len() as i128);
+                let ety = elems
+                    .first()
+                    .map(|e| self.infer_expr_ty(e, st))
+                    .unwrap_or(Ty::Unknown);
+                let mut arr = Term::repeat(Term::c(0), len_term.clone());
+                for (i, e) in elems.iter().enumerate() {
+                    let ev = self.exec_scalar(e, st);
+                    arr = Term::store(arr, Term::c(i as i128), ev);
+                }
+                SymVal::Seq {
+                    len: len_term,
+                    elem_ty: ety,
+                    scalar_arr: Some(arr),
+                    field_arrs: BTreeMap::new(),
+                }
+            }
             ExprKind::ArrayRepeat { elem, len } => {
                 let ev = self.exec_expr(elem, st);
                 let lv = self.exec_scalar(len, st);
@@ -939,15 +1209,29 @@ impl<'a> FnVerifier<'a> {
                 }
             }
             ExprKind::StructLit { head, fields } => {
-                let ty_name = match &head.kind {
+                let (ty_name, bracket_args) = match &head.kind {
                     ExprKind::Ident(id) => {
-                        if id.name == "Self" {
+                        let nm = if id.name == "Self" {
                             self.func.owner_type.clone().unwrap_or_else(|| "Self".into())
                         } else {
                             id.name.clone()
-                        }
+                        };
+                        (nm, None)
                     }
-                    _ => "Struct".into(),
+                    ExprKind::Bracket { base, args } => {
+                        let nm = match &base.kind {
+                            ExprKind::Ident(id) => {
+                                if id.name == "Self" {
+                                    self.func.owner_type.clone().unwrap_or_else(|| "Self".into())
+                                } else {
+                                    id.name.clone()
+                                }
+                            }
+                            _ => "Struct".into(),
+                        };
+                        (nm, Some(args.as_slice()))
+                    }
+                    _ => ("Struct".into(), None),
                 };
                 let mut map = BTreeMap::new();
                 for f in fields {
@@ -965,8 +1249,77 @@ impl<'a> FnVerifier<'a> {
                     ty_name: ty_name.clone(),
                     fields: map,
                 };
-                // Check struct invariant on construction (V008)!
-                self.check_struct_invariant(&ty_name, &sv, st, expr.span);
+                // Check Σ-type dependent field `where` clauses & ghost-indexed invariants (V012),
+                // and plain struct invariants (V008)!
+                if let Some(s) = self.pkg.structs.get(&ty_name).cloned() {
+                    let has_ghost_idx = s.tparams.iter().any(|tp| tp.is_ghost_index);
+                    let has_field_dep = s.fields.iter().any(|f| {
+                        f.where_clause.is_some() || matches!(f.ty, Ty::Refinement { .. })
+                    });
+                    if has_ghost_idx || has_field_dep {
+                        let mut sub = st.clone();
+                        if let Some(bargs) = bracket_args {
+                            for (tp, arg) in s.tparams.iter().zip(bargs.iter()) {
+                                if tp.is_const || tp.is_ghost_index {
+                                    if let IndexArg::Expr(e) = arg {
+                                        let mut tmp = st.clone();
+                                        let t = self.eval_spec_term(e, &mut tmp, None, None, false);
+                                        sub.env.insert(tp.name.clone(), SymVal::Scalar(t));
+                                    }
+                                }
+                            }
+                        }
+                        sub.env.insert("self".into(), sv.clone());
+                        let mut local_assump = st.assumptions.clone();
+                        if let SymVal::Struct { fields: fmap, .. } = &sv {
+                            for fd in &s.fields {
+                                if let Some(fv) = fmap.get(&fd.name) {
+                                    self.check_dependent_ty(
+                                        fv,
+                                        &fd.ty,
+                                        fd.ty_ast.as_ref(),
+                                        &sub,
+                                        &local_assump,
+                                        expr.span,
+                                        &format!("{}.{}", ty_name, fd.name),
+                                    );
+                                    sub.env.insert(fd.name.clone(), fv.clone());
+                                    if let Some(w) = &fd.where_clause {
+                                        let goal = self.eval_spec_formula(w, &mut sub, None, None, false);
+                                        self.check_vc(
+                                            "V012",
+                                            None,
+                                            expr.span,
+                                            &local_assump,
+                                            &goal,
+                                            format!(
+                                                "dependent field '{}.{}' where clause may not hold",
+                                                ty_name, fd.name
+                                            ),
+                                            None,
+                                        );
+                                        local_assump.push(goal);
+                                    }
+                                }
+                            }
+                        }
+                        for inv in &s.invariants {
+                            let goal = self.eval_spec_formula(inv, &mut sub, None, None, false);
+                            let code = if has_ghost_idx { "V012" } else { "V008" };
+                            self.check_vc(
+                                code,
+                                None,
+                                expr.span,
+                                &local_assump,
+                                &goal,
+                                format!("struct '{}' invariant may not hold", ty_name),
+                                None,
+                            );
+                        }
+                    } else {
+                        self.check_struct_invariant(&ty_name, &sv, st, expr.span);
+                    }
+                }
                 sv
             }
             ExprKind::Field { base, field } => {
@@ -1402,6 +1755,33 @@ impl<'a> FnVerifier<'a> {
                 None,
             );
         }
+        // 1b. R83: Verify callee Π-type dependent parameter types & `where` clauses (V012)!
+        for (p, av) in callee.params[param_start..].iter().zip(arg_vals.iter()) {
+            self.check_dependent_ty(
+                av,
+                &p.ty,
+                p.ty_ast.as_ref(),
+                &call_st,
+                &st.assumptions,
+                span,
+                &format!("parameter '{}' of '{}'", p.name, callee.key),
+            );
+            if let Some(w) = &p.where_clause {
+                let goal = self.eval_spec_formula(w, &mut call_st, None, None, false);
+                self.check_vc(
+                    "V012",
+                    None,
+                    span,
+                    &st.assumptions,
+                    &goal,
+                    format!(
+                        "dependent parameter '{}' where clause of '{}' may not hold at call site",
+                        p.name, callee.key
+                    ),
+                    None,
+                );
+            }
+        }
 
         // 2. For small pure helper methods with no `inout` (like `slot` or `at` or `len`),
         //    we can compute the exact symbolic return value (inlining pure expression!) OR use summary!
@@ -1454,6 +1834,19 @@ impl<'a> FnVerifier<'a> {
         call_st.env.insert("result".into(), ret_sv.clone());
         for ens in callee.clauses.iter().filter(|c| c.kind == ClauseKind::Ensures) {
             let f = self.eval_spec_formula(&ens.expr, &mut call_st, Some(&ret_sv), None, false);
+            st.assumptions.push(f);
+        }
+        // 3b. R83: Assume callee Π-type dependent return type & `where` clause in caller state!
+        let pre_len = call_st.assumptions.len();
+        self.assume_dependent_ty(&ret_sv, &ok_ty, callee.ret.ty_ast.as_ref(), &mut call_st);
+        for a in call_st.assumptions.iter().skip(pre_len) {
+            st.assumptions.push(a.clone());
+        }
+        if let Some(w) = &callee.ret.where_clause {
+            if let Some(b) = &callee.ret.binder {
+                call_st.env.insert(b.clone(), ret_sv.clone());
+            }
+            let f = self.eval_spec_formula(w, &mut call_st, Some(&ret_sv), None, false);
             st.assumptions.push(f);
         }
 
@@ -1610,6 +2003,40 @@ impl<'a> FnVerifier<'a> {
         let mut exit_st = st.clone();
         if let Some(rv) = ret_val {
             exit_st.env.insert("result".into(), rv.clone());
+        }
+        // 1b. R83: Check dependent return type & return `where` clause (V012)!
+        if let Some(rv) = ret_val {
+            let ret_ok_ty = match &self.func.ret.ty {
+                Ty::ErrorUnion { ok, .. } => ok.as_ref().clone(),
+                other => other.clone(),
+            };
+            self.check_dependent_ty(
+                rv,
+                &ret_ok_ty,
+                self.func.ret.ty_ast.as_ref(),
+                &exit_st,
+                &st.assumptions,
+                span,
+                &format!("return value of '{}'", self.func.key),
+            );
+            if let Some(w) = &self.func.ret.where_clause {
+                if let Some(b) = &self.func.ret.binder {
+                    exit_st.env.insert(b.clone(), rv.clone());
+                }
+                let goal = self.eval_spec_formula(w, &mut exit_st, Some(rv), None, false);
+                self.check_vc(
+                    "V012",
+                    None,
+                    span,
+                    &st.assumptions,
+                    &goal,
+                    format!(
+                        "dependent return where clause of '{}' may not hold",
+                        self.func.key
+                    ),
+                    None,
+                );
+            }
         }
         for c in &self.func.clauses {
             if c.kind == ClauseKind::Ensures {

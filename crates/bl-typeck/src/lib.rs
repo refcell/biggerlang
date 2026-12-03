@@ -79,6 +79,18 @@ fn check_structs_and_types(pkg: &Package, summary: &mut CheckSummary, diags: &mu
                 ));
             }
         }
+        for tp in &t.tparams {
+            if tp.is_ghost_index && tp.const_ty.as_ref().is_some_and(Ty::is_float) {
+                diags.push(Diagnostic::new(
+                    "T090",
+                    tp.span,
+                    format!(
+                        "ghost index parameter '{}' of '{}' cannot have floating-point type",
+                        tp.name, t.name
+                    ),
+                ));
+            }
+        }
     }
 
     // Struct checks: derives, view containment, stack size (T070).
@@ -145,6 +157,64 @@ fn check_structs_and_types(pkg: &Package, summary: &mut CheckSummary, diags: &mu
                     "floating-point values are forbidden in struct invariants",
                 ));
             }
+        }
+        for tp in &s.tparams {
+            if tp.is_ghost_index && tp.const_ty.as_ref().is_some_and(Ty::is_float) {
+                diags.push(Diagnostic::new(
+                    "T090",
+                    tp.span,
+                    format!(
+                        "ghost index parameter '{}' of struct '{}' cannot have floating-point type",
+                        tp.name, s.name
+                    ),
+                ));
+            }
+        }
+        // R83 Σ-type dependent field telescope check (T060 / T061 / T090).
+        let mut tparam_vals: BTreeSet<String> = s
+            .tparams
+            .iter()
+            .filter(|tp| tp.is_const || tp.is_ghost_index)
+            .map(|tp| tp.name.clone())
+            .collect();
+        tparam_vals.extend(pkg.consts.keys().cloned());
+        let mut prior_fields: BTreeSet<String> = BTreeSet::new();
+        for f in &s.fields {
+            if let Some(ty_ast) = &f.ty_ast {
+                check_type_expr_dep_scope(
+                    pkg,
+                    ty_ast,
+                    &prior_fields,
+                    &tparam_vals,
+                    true,
+                    &format!("field '{}'", f.name),
+                    diags,
+                );
+            }
+            if let Some(w) = &f.where_clause {
+                check_refinement_definedness(pkg, w, &f.ty, diags);
+                if expr_mentions_float(w) {
+                    diags.push(Diagnostic::new(
+                        "T090",
+                        w.span,
+                        format!(
+                            "floating-point values are forbidden in field '{}' where clause",
+                            f.name
+                        ),
+                    ));
+                }
+                let mut allowed = prior_fields.clone();
+                allowed.insert(f.name.clone());
+                check_dep_expr_scope(
+                    w,
+                    &allowed,
+                    &tparam_vals,
+                    true,
+                    &format!("field '{}' where clause", f.name),
+                    diags,
+                );
+            }
+            prior_fields.insert(f.name.clone());
         }
     }
 }
@@ -270,6 +340,7 @@ struct FnChecker<'a> {
     tparams: BTreeSet<String>,
     type_param_bounds: BTreeMap<String, Vec<String>>,
     const_param_types: BTreeMap<String, Ty>,
+    ghost_index_params: BTreeMap<String, Ty>,
     frame_bytes: usize,
     in_spec: bool,
     in_defer: bool,
@@ -331,15 +402,115 @@ fn check_function(
     let mut tparams = BTreeSet::new();
     let mut type_param_bounds = BTreeMap::new();
     let mut const_param_types = BTreeMap::new();
+    let mut ghost_index_params = BTreeMap::new();
     for tp in func.owner_tparams.iter().chain(func.tparams.iter()) {
         tparams.insert(tp.name.clone());
         if tp.is_const {
             if let Some(ct) = &tp.const_ty {
                 const_param_types.insert(tp.name.clone(), ct.clone());
             }
+        } else if tp.is_ghost_index {
+            if tp.const_ty.as_ref().is_some_and(Ty::is_float) {
+                diags.push(Diagnostic::new(
+                    "T090",
+                    tp.span,
+                    format!(
+                        "ghost index parameter '{}' of '{}' cannot have floating-point type",
+                        tp.name, func.key
+                    ),
+                ));
+            }
+            let gt = tp.const_ty.clone().unwrap_or(Ty::Usize);
+            ghost_index_params.insert(tp.name.clone(), gt);
         } else {
             type_param_bounds.insert(tp.name.clone(), tp.bounds.clone());
         }
+    }
+
+    // R83 Π-type dependent parameter & return telescope check (T060 / T061 / T090).
+    let mut val_tparams: BTreeSet<String> = const_param_types
+        .keys()
+        .chain(ghost_index_params.keys())
+        .chain(pkg.consts.keys())
+        .cloned()
+        .collect();
+    if func.owner_type.is_some() {
+        val_tparams.insert("self".into());
+    }
+    let mut prior_params: BTreeSet<String> = BTreeSet::new();
+    for p in &func.params {
+        if let Some(ty_ast) = &p.ty_ast {
+            check_type_expr_dep_scope(
+                pkg,
+                ty_ast,
+                &prior_params,
+                &val_tparams,
+                false,
+                &format!("parameter '{}'", p.name),
+                diags,
+            );
+        }
+        if let Some(w) = &p.where_clause {
+            check_refinement_definedness(pkg, w, &p.ty, diags);
+            if expr_mentions_float(w) {
+                diags.push(Diagnostic::new(
+                    "T090",
+                    w.span,
+                    format!(
+                        "floating-point values are forbidden in parameter '{}' where clause",
+                        p.name
+                    ),
+                ));
+            }
+            let mut allowed = prior_params.clone();
+            allowed.insert(p.name.clone());
+            check_dep_expr_scope(
+                w,
+                &allowed,
+                &val_tparams,
+                false,
+                &format!("parameter '{}' where clause", p.name),
+                diags,
+            );
+        }
+        prior_params.insert(p.name.clone());
+    }
+    if let Some(ret_ast) = &func.ret.ty_ast {
+        check_type_expr_dep_scope(
+            pkg,
+            ret_ast,
+            &prior_params,
+            &val_tparams,
+            false,
+            &format!("return type of '{}'", func.key),
+            diags,
+        );
+    }
+    if let Some(w) = &func.ret.where_clause {
+        check_refinement_definedness(pkg, w, &func.ret.ty, diags);
+        if expr_mentions_float(w) {
+            diags.push(Diagnostic::new(
+                "T090",
+                w.span,
+                format!(
+                    "floating-point values are forbidden in return where clause of '{}'",
+                    func.key
+                ),
+            ));
+        }
+        let mut allowed = prior_params.clone();
+        allowed.insert("result".into());
+        if let Some(b) = &func.ret.binder {
+            allowed.insert(b.clone());
+        }
+        check_dep_expr_scope(
+            w,
+            &allowed,
+            &val_tparams,
+            false,
+            &format!("return where clause of '{}'", func.key),
+            diags,
+        );
     }
 
     let mut vars = BTreeMap::new();
@@ -402,6 +573,7 @@ fn check_function(
         tparams,
         type_param_bounds,
         const_param_types,
+        ghost_index_params,
         frame_bytes,
         in_spec: func.kind == FnKind::Ghost,
         in_defer: false,
@@ -412,6 +584,36 @@ fn check_function(
     fc.in_spec = true;
     for c in &func.clauses {
         let _ = fc.check_expr(&c.expr, Some(&Ty::Bool));
+    }
+    for p in &func.params {
+        if let Some(w) = &p.where_clause {
+            let _ = fc.check_expr(w, Some(&Ty::Bool));
+        }
+    }
+    if let Some(w) = &func.ret.where_clause {
+        let ret_ok = match &func.ret.ty {
+            Ty::ErrorUnion { ok, .. } => ok.as_ref().clone(),
+            other => other.clone(),
+        };
+        let binder_name = func.ret.binder.clone();
+        if let Some(ref b) = binder_name {
+            fc.vars.insert(
+                b.clone(),
+                LocalVar {
+                    ty: ret_ok,
+                    mutable: false,
+                    is_ghost: true,
+                    mode: Mode::In,
+                    lin: LinState::NonLinear,
+                    borrow_root: None,
+                    decl_span: func.ret.span,
+                },
+            );
+        }
+        let _ = fc.check_expr(w, Some(&Ty::Bool));
+        if let Some(ref b) = binder_name {
+            fc.vars.remove(b);
+        }
     }
     fc.in_spec = saved_spec;
 
@@ -1281,6 +1483,19 @@ impl<'a> FnChecker<'a> {
                 if let Some(ct) = self.const_param_types.get(&id.name) {
                     return ct.clone();
                 }
+                if let Some(gt) = self.ghost_index_params.get(&id.name) {
+                    if !self.in_spec {
+                        self.diags.push(Diagnostic::new(
+                            "T063",
+                            id.span,
+                            format!(
+                                "erased ghost index parameter '{}' cannot be read in runtime code (use 'const' for runtime value parameters)",
+                                id.name
+                            ),
+                        ));
+                    }
+                    return gt.clone();
+                }
                 if id.name == "Self" {
                     return self.self_ty().cloned().unwrap_or(Ty::Unknown);
                 }
@@ -1693,6 +1908,29 @@ impl<'a> FnChecker<'a> {
                 ));
                 continue;
             };
+            if tp.is_ghost_index {
+                if expr_mentions_float(expr) {
+                    self.diags.push(Diagnostic::new(
+                        "T090",
+                        expr.span,
+                        format!(
+                            "floating-point values are forbidden in ghost index argument for '{}'",
+                            tp.name
+                        ),
+                    ));
+                }
+                let saved_spec = self.in_spec;
+                self.in_spec = true;
+                let _ = self.check_expr(expr, tp.const_ty.as_ref());
+                self.in_spec = saved_spec;
+                let cv = if let ExprKind::Lit(Literal::Int(v, _)) = &expr.kind {
+                    ConstVal::Int(*v as i128)
+                } else {
+                    ConstVal::Expr(format!("__idx_{}", tp.name))
+                };
+                out.push(TyArg::Const(cv));
+                continue;
+            }
             if tp.is_const {
                 let mut eval = ComptimeEval::with_params(self.pkg, &self.tparams);
                 match eval.eval_expr(expr) {
@@ -2700,6 +2938,236 @@ fn types_compatible_read(_pkg: &Package, actual: &Ty, expected: &Ty) -> bool {
         _ => false,
     }
 }
+
+/// R83: check that all value-index expressions inside a `TypeExpr` only reference
+/// strictly prior bindings in the telescope (T061) and never mention floats (T090).
+fn check_type_expr_dep_scope(
+    pkg: &Package,
+    te: &TypeExpr,
+    prior_bindings: &BTreeSet<String>,
+    val_tparams: &BTreeSet<String>,
+    allow_self_prior_field: bool,
+    ctx: &str,
+    diags: &mut DiagBag,
+) {
+    match te {
+        TypeExpr::Nom(nom) => {
+            let name = nom.path.dotted();
+            let target_tparams = pkg
+                .structs
+                .get(&name)
+                .map(|s| s.tparams.as_slice())
+                .or_else(|| pkg.enums.get(&name).map(|e| e.tparams.as_slice()))
+                .or_else(|| pkg.types.get(&name).map(|t| t.tparams.as_slice()));
+            for (idx, arg) in nom.args.iter().enumerate() {
+                let is_val_param = target_tparams
+                    .and_then(|tps| tps.get(idx))
+                    .is_some_and(|tp| tp.is_const || tp.is_ghost_index);
+                match arg {
+                    TypeArg::ConstExpr(e) => {
+                        if expr_mentions_float(e) {
+                            diags.push(Diagnostic::new(
+                                "T090",
+                                e.span,
+                                format!("floating-point values are forbidden in dependent type index of {ctx}"),
+                            ));
+                        }
+                        check_dep_expr_scope(
+                            e,
+                            prior_bindings,
+                            val_tparams,
+                            allow_self_prior_field,
+                            ctx,
+                            diags,
+                        );
+                    }
+                    TypeArg::Type(inner) => {
+                        if is_val_param {
+                            if let TypeExpr::Nom(n) = inner {
+                                if n.args.is_empty() {
+                                    let first = &n.path.segments[0];
+                                    if allow_self_prior_field && first.name == "self" {
+                                        if let Some(fld) = n.path.segments.get(1) {
+                                            if !prior_bindings.contains(&fld.name) {
+                                                diags.push(Diagnostic::new(
+                                                    "T061",
+                                                    fld.span,
+                                                    format!(
+                                                        "dependent index in {ctx} references 'self.{}' before its declaration",
+                                                        fld.name
+                                                    ),
+                                                ));
+                                            }
+                                        }
+                                    } else if !prior_bindings.contains(&first.name)
+                                        && !val_tparams.contains(&first.name)
+                                    {
+                                        diags.push(Diagnostic::new(
+                                            "T061",
+                                            first.span,
+                                            format!(
+                                                "dependent index in {ctx} references '{}', which is not a prior binding or value parameter",
+                                                first.name
+                                            ),
+                                        ));
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                        check_type_expr_dep_scope(
+                            pkg,
+                            inner,
+                            prior_bindings,
+                            val_tparams,
+                            allow_self_prior_field,
+                            ctx,
+                            diags,
+                        );
+                    }
+                    TypeArg::IntLit(..) | TypeArg::CharLit(..) | TypeArg::BoolLit(..) => {}
+                }
+            }
+        }
+        TypeExpr::Option { inner, .. } | TypeExpr::Slice { elem: inner, .. } => {
+            check_type_expr_dep_scope(
+                pkg,
+                inner,
+                prior_bindings,
+                val_tparams,
+                allow_self_prior_field,
+                ctx,
+                diags,
+            );
+        }
+        TypeExpr::Array { elem, .. } => {
+            check_type_expr_dep_scope(
+                pkg,
+                elem,
+                prior_bindings,
+                val_tparams,
+                allow_self_prior_field,
+                ctx,
+                diags,
+            );
+        }
+        TypeExpr::ErrorUnion { ok, err, .. } => {
+            check_type_expr_dep_scope(
+                pkg,
+                ok,
+                prior_bindings,
+                val_tparams,
+                allow_self_prior_field,
+                ctx,
+                diags,
+            );
+            check_type_expr_dep_scope(
+                pkg,
+                err,
+                prior_bindings,
+                val_tparams,
+                allow_self_prior_field,
+                ctx,
+                diags,
+            );
+        }
+    }
+}
+
+fn check_dep_expr_scope(
+    expr: &Expr,
+    allowed_locals: &BTreeSet<String>,
+    val_tparams: &BTreeSet<String>,
+    allow_self_prior_field: bool,
+    ctx: &str,
+    diags: &mut DiagBag,
+) {
+    match &expr.kind {
+        ExprKind::Ident(id) => {
+            if !allowed_locals.contains(&id.name)
+                && !val_tparams.contains(&id.name)
+                && !(allow_self_prior_field && id.name == "self")
+                && !matches!(id.name.as_str(), "true" | "false" | "usize" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "int")
+            {
+                diags.push(Diagnostic::new(
+                    "T061",
+                    id.span,
+                    format!(
+                        "dependent predicate/index in {ctx} references '{}', which is not in scope at this point in the telescope",
+                        id.name
+                    ),
+                ));
+            }
+        }
+        ExprKind::Field { base, field } => {
+            if allow_self_prior_field {
+                if let ExprKind::Ident(id) = &base.kind {
+                    if id.name == "self" {
+                        if !allowed_locals.contains(&field.name) {
+                            diags.push(Diagnostic::new(
+                                "T061",
+                                field.span,
+                                format!(
+                                    "dependent predicate/index in {ctx} references 'self.{}' before its declaration",
+                                    field.name
+                                ),
+                            ));
+                        }
+                        return;
+                    }
+                }
+            }
+            check_dep_expr_scope(
+                base,
+                allowed_locals,
+                val_tparams,
+                allow_self_prior_field,
+                ctx,
+                diags,
+            );
+        }
+        ExprKind::Binary { left, right, .. } => {
+            check_dep_expr_scope(left, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+            check_dep_expr_scope(right, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+        }
+        ExprKind::Unary { expr: inner, .. } | ExprKind::Paren(inner) => {
+            check_dep_expr_scope(inner, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+        }
+        ExprKind::Bracket { base, args } => {
+            check_dep_expr_scope(base, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+            for a in args {
+                match a {
+                    IndexArg::Expr(e) => check_dep_expr_scope(e, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags),
+                    IndexArg::Range { lo, hi, .. } => {
+                        if let Some(l) = lo {
+                            check_dep_expr_scope(l, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+                        }
+                        if let Some(h) = hi {
+                            check_dep_expr_scope(h, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+                        }
+                    }
+                }
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            if let ExprKind::Field { base, .. } = &callee.kind {
+                check_dep_expr_scope(base, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+            }
+            for a in args {
+                check_dep_expr_scope(&a.expr, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+            }
+        }
+        ExprKind::Quant { var, range, body, .. } => {
+            check_dep_expr_scope(&range.lo, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+            check_dep_expr_scope(&range.hi, allowed_locals, val_tparams, allow_self_prior_field, ctx, diags);
+            let mut inner_allowed = allowed_locals.clone();
+            inner_allowed.insert(var.name.clone());
+            check_dep_expr_scope(body, &inner_allowed, val_tparams, allow_self_prior_field, ctx, diags);
+        }
+        _ => {}
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

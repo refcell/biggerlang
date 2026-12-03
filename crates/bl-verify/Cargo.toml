@@ -13,6 +13,7 @@ bl-mir = { path = "../bl-mir" }
 [dev-dependencies]
 bl-parser = { path = "../bl-parser" }
 bl-typeck = { path = "../bl-typeck" }
+bl-fmt = { path = "../bl-fmt" }
 
 [lints]
 workspace = true
