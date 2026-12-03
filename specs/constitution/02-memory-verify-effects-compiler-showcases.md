@@ -19,7 +19,7 @@
 - **Zero lifetimes.** There is no lifetime syntax and there are no stored references.
   - Only two kinds of result outlive their expression: `from p` results, and `-> inout`/`-> cap` results bound by `with`.
   - `p` stays loaned until the result's last use. This is checked by one intraprocedural pass, without SMT.
-- **Type parameters** can only be instantiated with non-linear types (K010). Containers that are polymorphic over linear types are std-only (`@affine`).
+- **Type parameters** can only be instantiated with non-linear types (K010). Containers that are polymorphic over linear types are std-only (`@affine`). See §7.4 for the more specific `Spsc` diagnostic.
 
 ### 5.2 Layout, Stack Budget, Result Slots, `alloc.make`, No FFI (R67, R71, G2-#10)
 - **Layout.** Fields are laid out in declaration order with natural alignment and are never reordered. There is no `@repr(C)`, no packed layout and no user FFI. Wire formats use explicit codecs.
@@ -71,7 +71,7 @@
   - `defer … take x …` moves `x` to `Reserved`. Only `in` and `inout` are then allowed, and the defer consumes `x` (defers run LIFO).
   - `errdefer … take x …` moves `x` to `ErrReserved`. `in` and `inout` are allowed, plus exactly one explicit `take` on the success path. Failure exits run the errdefer. A failure exit still reachable after that explicit `take` is K032.
 
-```
+```bl
 fn copy_file(cap fs: Fs, src: str, dst: str) -> void ! IoErr {
     let r = try fs.open(src);
     defer fs.close(take r);
@@ -92,7 +92,7 @@ fn copy_file(cap fs: Fs, src: str, dst: str) -> void ! IoErr {
   - `invariant` is used on structs (§6.5) and loops.
   - `decreases` is allowed only on `ghost fn`, `lemma` and `while`.
 - **Left-to-right well-formedness (V009).** Each clause must be well-formed: spec-call argument ranges hold, callee `requires` hold, and indices are in bounds.
-  - A clause may assume every `requires` and every earlier clause of its own kind.
+  - Check each `requires` from earlier `requires` only; check each postcondition from established `requires` and earlier postconditions on the same exit path.
   - For example, `ensures self.at(self.count - 1) == v` is well-formed when it comes after `ensures self.count == old(self.count) + 1`.
 - **`old(e)`** is the value of `e` at function entry, after parameter binding. Inside a loop invariant it still means function entry. A `take` parameter mentioned in a postcondition denotes its entry value.
 - **Spec equality.** In specs, `==` on a generic `T` is logical identity and needs no `Eq` bound.
@@ -110,7 +110,7 @@ fn copy_file(cap fs: Fs, src: str, dst: str) -> void ! IoErr {
   - Quantifiers, reducers and ghost functions without `@fuel` run as bounded loops.
 - **`old(e)` snapshots** hold only scalar or projected values. Under a quantifier, the whole projected range is snapshotted.
   - Snapshots live in a per-call scratch arena (`old_scratch_max = 1 MiB`), **never on the execution stack**.
-  - A clause whose snapshots would overflow the arena becomes proof-only.
+  - Lower an aggregate failure frame to equality of its leaf projections, snapshotting entry values in scratch; if any required snapshot cannot be materialized, classify the clause as proof-only. This includes snapshots that would overflow the arena.
 - **Default encoding is LIA**, plus arrays, uninterpreted functions and datatypes.
   - Multiplying two variables gets only sign and monotonicity axioms.
   - Signed `/` and `%` truncate; they are encoded by case splits on sign.
@@ -133,21 +133,21 @@ fn copy_file(cap fs: Fs, src: str, dst: str) -> void ! IoErr {
 - **Reducers.** `@sum(i in lo..hi: e)` and `@count(i in lo..hi: p)` have type `int`, and `e`/`p` may project fields. Their axioms are certified once, in the std proof corpus:
   - **empty:** an empty range gives 0;
   - **split:** a range can be split at any `m` in `lo..=hi`;
-  - **point update:** after `a[k] = v` or `a[k].f = v`, the reducer changes by `new(k) - old(k)` when `lo <= k < hi`, and by 0 otherwise;
+  - **point update:** apply the point-update shortcut only after proving all summands except `k` unchanged; count predicates as 0/1. After `a[k] = v` or `a[k].f = v`, the reducer then changes by `new(k) - old(k)` when `lo <= k < hi`, and by 0 otherwise;
   - **disjoint-field frame:** writing `a[k].g` leaves any reducer that reads only `a[_].f` unchanged, when `f != g`;
-  - **repeat literal:** over `[x; n]` the sum is `(hi - lo) * x`.
+  - **repeat literal:** for a constant summand `c` over a valid repeated projection, the sum is `max(0, hi - lo) * c`.
 - **Bounded quantifiers.** `forall(k in r: p)` and `exists(k in r: p)`.
   - Goals are skolemized.
   - Hypotheses get exactly one round of instantiation at the ground index terms of the VC.
   - An `exists` goal needs a ground witness.
-- **`@fuel(k)`** unfolds a recursive `ghost fn` at most `k` times per VC. Past that, the function is uninterpreted.
+- **Recursive proofs.** Every recursive `ghost fn` or `lemma` cycle requires a proved well-founded `decreases` measure; `@fuel(k)` limits ghost-function SMT unfolding only. After `k` unfoldings per VC, the function is uninterpreted.
 
 ### 6.4 Ghost Non-Interference (R27)
 - **G001.** No value derived from ghost state may flow into an executable variable, field, argument, index, return value or `fail`.
 - **G002.** Executable code must not call a `ghost fn`. A `lemma` call is a ghost statement.
 - **G003.** Ghost code must not write executable places, use caps, allocate, or trap.
-- **G004.** Ghost code must be pure, and must terminate via `decreases` or `@fuel`.
-- **G005.** In an executable `while`, the guard, the `bound`, and any `decreases` used to derive fuel must not mention ghost variables, ghost fields, ghost calls, or spec-only forms (`@sum`, `@count`, quantifiers).
+- **G004.** Ghost code must be pure and must terminate. Recursive cycles require a proved well-founded `decreases` measure (§6.3).
+- **G005.** In an executable `while`, the guard, the `bound`, and any `decreases` used to derive fuel must not mention ghost variables, ghost fields, ghost calls, or spec-only forms (`@sum`, `@count`, quantifiers). G005 takes precedence over T062 for forbidden ghost forms.
 - **G006.** Ghost state is erased. It must never affect layout, `@size_of`, derives, `Eq`/`Hash`, control flow or scheduling.
 
 ### 6.5 Struct Invariant Points & Deep Element Invariants (R28, G2-#4)
@@ -163,6 +163,7 @@ fn copy_file(cap fs: Fs, src: str, dst: str) -> void ! IoErr {
     - at every ordinary exit, including `fail`;
     - at the closing `}` of a `with inout` block.
 - **Between restoration points**, the invariant may be temporarily broken.
+- A write invalidates the affected enclosing invariants for every ownership mode; re-establish them before any invariant-dependent read, transfer, call, spawn or return, and never assume a dirty invariant.
 
 ### 6.6 Proof Tiers, VC Cache Key, No `assume`, Certified Erasure (R21, R22, R37, R73)
 - **Tier 0** runs in `bl check`, without SMT. It checks types, modes, exclusivity, linearity states, literal bounds, W1–W5 and the G rules.
@@ -229,10 +230,10 @@ fn copy_file(cap fs: Fs, src: str, dst: str) -> void ! IoErr {
 ### 7.4 Non-Blocking `Spsc[T, const N]` (R80, G2-#12)
 - **`Spsc[T, N].open(cap alloc) -> Chan[T, N] ! AllocErr`.** `Chan` is a `linear struct` with fields `pub tx: Tx[T, N]` and `pub rx: Rx[T, N]`. It declares no invariant, so its two ends can go to sibling jobs.
 - **Non-blocking operations.** `tx.try_send(v) -> bool` and `rx.try_recv() -> ?T`. Neither blocks, and there is no `select`.
-- **K012.** `T` must not be linear, so buffered items can be dropped when the channel is closed.
+- **K012.** `T` must not be linear, so buffered items can be dropped when the channel is closed. For a linear `Spsc` element, report the more specific K012 instead of K010.
 - **Lifecycle.** The ends are passed `inout` to the jobs, and the parent closes the channel after `join`.
 
-```
+```bl
 fn pump(cap tasks: Tasks, cap alloc: Alloc) -> u64 ! AllocErr {
     var ch = try Spsc[Msg, 64].open(cap alloc);
     var n: u64 = 0;
@@ -313,7 +314,7 @@ All budgets are measured on the published reference machine.
 
 ### §9a `RingBuf[T, const N: Cap]`
 
-```
+```bl
 pub type Cap = u32 where self > 0 && self <= 1_048_576;
 
 pub enum RingErr { Full, Empty }
@@ -387,8 +388,8 @@ impl[T, const N: Cap] RingBuf[T, N] {
 @test
 fn ring_fifo() {
     var r = RingBuf[u32, 4].new(0);
-    r.push(10).expect("empty ring has room");
-    r.push(20).expect("one of four used");
+    r.push(take 10).expect("empty ring has room");
+    r.push(take 20).expect("one of four used");
     let a = r.pop().expect("two queued");
     assert a == 10;
     assert r.len() == 1;
@@ -404,7 +405,7 @@ fn ring_fifo() {
 
 ### §9b `Ledger`
 
-```
+```bl
 pub const ACCOUNTS_MAX: usize = 1024;
 pub const BALANCE_MAX: u64 = 1_000_000_000_000;
 
@@ -448,6 +449,7 @@ pub fn genesis(seed: u64) -> Ledger
     var accounts = [Account { id: 0, balance: 0 }; ACCOUNTS_MAX];
     for i in 0..ACCOUNTS_MAX
         invariant @sum(k in 0..ACCOUNTS_MAX: accounts[k].balance) == 0
+            && forall(k in 0..ACCOUNTS_MAX: accounts[k].balance == 0)
     {
         accounts[i].id = u32.exact(i);
     }
@@ -528,7 +530,7 @@ pub fn execute(
 
 ### §9c `FrameParser`
 
-```
+```bl
 pub const HEADER_LEN: usize = 4;
 pub const PAYLOAD_MAX: usize = 1024;
 pub const FRAMES_MAX: usize = 256;
@@ -662,8 +664,8 @@ pub fn payload_bytes(frames: Frames, src: [u8], k: usize) -> [u8] from src
 | M10 | 9b `ExecErr` drops `..TransferErr` | T080 at `try validate` |
 | M11 | 9b `take g: Grant` → `g: Grant` | K031 |
 | M12 | 9b delete `try validate(…);` in `execute` | V001 `apply` requires |
-| M13 | 9b delete the `genesis` loop `invariant` | V002 `total(result) == seed` |
-| M14 | 9c delete loop `invariant out.count <= FRAMES_MAX` | V005 `out.items[out.count]` |
+| M13 | 9b replace `accounts[0].balance = seed;` with `accounts[0].balance = 0;` | V002 `total(result) == seed` (`seed = 1`) |
+| M14 | 9c replace `out.items[out.count] = f;` with `out.items[out.count + FRAMES_MAX] = f;` | V005 destination index |
 | M15 | 9c delete both `ensures err` of `parse_all` | V003 frame `out == old(out)` |
 | M16 | 9c `at = f.next;` → `at = at;` | V007 |
 | M17 | 9c `@wrap_add(acc, src[i])` → `acc + src[i]` | V004 |
@@ -671,7 +673,7 @@ pub fn payload_bytes(frames: Frames, src: [u8], k: usize) -> [u8] from src
 | M19 | 9c delete the second `requires` of `payload_bytes` | V005 slice bounds |
 | M20 | 9c `forall(k in …: …)` → `forall k in …: …` | P001 expected `(` |
 | M21 | 9c drop `;` after `fail .TooMany` | P001 expected `;` |
-| M22 | 9c `decreases` → `@count(j in at..src.len: true)` | G005 |
+| M22 | 9c replace `decreases src.len - at` with `decreases @count(j in at..src.len: true)` | G005 (takes precedence over T062 for forbidden ghost forms) |
 | M23 | 9c add `impl Span { pub fn hi_mut(inout self) -> inout usize from self { self.hi } }` | O003 |
 
 **V-code legend:**

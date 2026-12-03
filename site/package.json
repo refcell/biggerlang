@@ -1,0 +1,19 @@
+{
+  "name": "biggerlang-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vocs dev",
+    "build": "vocs build",
+    "preview": "vocs preview"
+  },
+  "dependencies": {
+    "vocs": "1.4.1"
+  },
+  "devDependencies": {
+    "gpt-tokenizer": "^2.9.0"
+  },
+  "overrides": {
+    "@types/node": "24.10.1"
+  }
+}

@@ -9,7 +9,7 @@
 - One directory is one package, and the import graph must be a DAG.
 - Other files: `bl.toml`, `<pkg>.blmeta`, `*.simtrace`.
 
-**CLI.** `bl check | build [--release [--verified]] | verify | test [--sim --seed N | --sim --seeds K | --sim --check | --replay F | --conformance] | fmt | audit | doc --llm | fix`.
+**CLI.** `bl check | build [--release [--verified]] | verify | test [--sim --seed N | --sim --seeds K | --sim --check | --replay F | --conformance] | fmt [--check] | audit | doc --llm | fix`.
 
 **Conformance gate (R45, G1-#1).**
 - The three showcases, unmodified, must lex, parse, type-check and verify.
@@ -34,6 +34,7 @@
 **`bl fmt`** produces exactly one layout:
 - 4-space indent, 100 columns, K&R braces.
 - One statement per line.
+- Keep short single-expression conditionals (`if c { a } else { b }`) inline when the line fits within 100 columns.
 - A trailing comma if and only if the construct spans multiple lines.
 - Parentheses are kept as written.
 - A final `return e;` is rewritten to `e`.
@@ -114,6 +115,8 @@ Each `@name` is one token. Any name outside this set is L004. Attributes may app
 | `@bitcast(T, x)` | Same-size scalars only. |
 | `@size_of(T)`, `@align_of(T)` | Comptime `usize`. |
 
+The type operand of `@bitcast`, `@size_of` and `@align_of` uses expression-form type syntax (§3.4): `T`, `Option[T]`, `[T; N]` or `[T]`, not prefix `?T`.
+
 **There is one canonical wrapping spelling: `@wrap_*`.** Every form of `+%` is L010. This resolves Audit 10 §4.
 
 ## §3. Complete Strictly LL(1) Concrete EBNF Grammar
@@ -145,6 +148,9 @@ Comment = "//" {NotLF} .  DocComment = "///" {NotLF} .
 - A float needs a digit after its `.`. So `0..n`, `1..=9` and `xs.len` never lex as floats.
 - In a numeric literal, `_` may appear only between two digits (L003).
 - Literals have no type suffixes.
+- `CharChar` is one unescaped Unicode scalar value other than `'`, `\`, CR or LF.
+- `StrChar` is one unescaped Unicode scalar value other than `"`, `\`, CR or LF.
+- `AsciiChar` is one unescaped printable ASCII character (`0x20`–`0x7E`) other than `"` or `\`.
 
 ### 3.2 Top-level items and declarations
 
@@ -188,7 +194,7 @@ RetType = "->" ["inout" | "cap"] Type ["from" Ident] .
 - `?T ! E` parses as `(?T) ! E`. Error unions do not nest, and `E` must be an enum.
 - A bare-path type argument may name a type or a const; the resolver decides which. Any other const argument needs parentheses: `Buf[T, (2 * N)]`.
 - An omitted return type means `void`.
-- `from p` must name a parameter.
+- `from p` must name a parameter. On every return path, a `from p` result must derive its storage exclusively from `p` or a projection of `p`; reject a local or differently rooted result.
 - An `-> inout` result can be consumed only by `with inout`, and an `-> cap` result only by `with cap`.
 
 ### 3.4 Expressions (`<n>` threaded through every level; R01, R08)
@@ -287,7 +293,7 @@ The parser applies W1–W5 without symbol lookup, backtracking or comptime evalu
 - **W2 Order.**
   - Function clauses come in the order `requires`*, `ensures`*, `ensures err`*, then optional `decreases`. `decreases` is allowed only on `ghost fn` and `lemma`.
   - Loop clauses come in the order `invariant`*, optional `decreases`, optional `bound`. A `for` loop takes only `invariant`.
-  - Clauses are well-formed **left to right**: each may assume the earlier clauses and all `requires` (G2-#5).
+  - Check each `requires` from earlier `requires` only; check each postcondition from established `requires` and earlier postconditions on the same exit path.
   - **Default failure frame (G2-#2).** Each `inout x` gets an implicit `ensures err x == old(x)`, unless `x` or a projection of `x` appears *outside* `old(…)` in some `ensures err`.
 - **W3 Context.**
   - A `;` body is allowed only in `trait` and `cap`.
@@ -331,7 +337,7 @@ At every choice point, the alternatives are distinguished by one token:
 | Operator ladder | Continuation tokens ∉ W, by Fact K. The ε arm of `BinTail` sees CmpOp ∪ W(Cmp), which contains no operator, so a foreign operator is P012–P014. |
 | `Postfix`, `Primary` | `.`, `(`, `[` and `{`⟨f⟩ ∉ W(Postfix). The leading tokens of `Primary` are distinct. |
 | `ArrayLit`, `IndexArg` | `;` vs `,` vs `]`. `..` vs F(Expr). After `..`, F(Expr) vs {`,` `]`}. |
-| `Arms` | F(Pattern) vs `}`. `{` vs F(Expr) vs Jump. After an arm, `,` vs `}`. |
+| `Arms` | F(Pattern) vs `}`. `{` vs F(Expr) vs Jump. After a block-bodied `ArmBody`, the next token may be `,`, `}`, or the start of the next `Pattern`; expression and jump bodies require `,` before another arm. |
 | `Pattern` | W(Pattern) = {`=>` `if` `=` `:` `in` `)` `,` `}`}, which excludes `(`, `{`, `|` and `..=`. |
 
 There is no FIRST/FIRST or FIRST/FOLLOW conflict, so a one-token recursive-descent parser handles the whole grammar without backtracking.
@@ -347,7 +353,7 @@ There is no FIRST/FIRST or FIRST/FOLLOW conflict, so a one-token recursive-desce
   - `b"…"` has type `[u8; N]`.
 - **`linear struct`** values are never implicitly copied or dropped. Each must be consumed exactly once on every path.
 - **`view struct`** is second-class. It can be returned only with `from`.
-- **`enum`** variants carry at most one payload. `..E` spreads in the variants of `E`. A tag's identity is its name plus its payload (R75); duplicate tags are R032.
+- **`enum`** variants carry at most one payload. `..E` spreads in the variants of `E`. A tag's identity is its name plus its payload (R75); duplicate variant names are R032.
 - **Caps** are sealed and passed only in `cap` mode.
   - Exclusivity is per path (G2-#13): `b.f1` and `b.f2` are disjoint, while `b` conflicts with `b.f`.
   - The host checks that leaf grants are pairwise disjoint.
@@ -428,7 +434,7 @@ There is no FIRST/FIRST or FIRST/FOLLOW conflict, so a one-token recursive-desce
   - If the guard holds while fuel is 0, the loop traps. That trap is a VC.
   - Without `bound`, `m` must be **executable and non-ghost** (T062).
   - The VCs are `m >= 0` and a strict decrease of `m` on each iteration.
-- **Recursion.** A recursive `ghost fn` or `lemma` needs `decreases` or `@fuel(k)`.
+- **Recursion.** See §4.6 for the executable call graph and the termination rule for recursive proof code.
 
 ### 4.6 Traits, coherence, witness-free ban (R34, R35, R74, G1-#4)
 
@@ -440,7 +446,7 @@ There is no FIRST/FIRST or FIRST/FOLLOW conflict, so a one-token recursive-desce
   - `Eq` must be an equivalence relation, and `Ord` a total order consistent with `Eq`.
   - Law sets are checked for vacuity.
 - **Witness-free ban (G1-#4).**
-  - The direct call graph, including generated helpers, must be **acyclic**.
+  - The direct **executable** call graph (including generated helpers) must be acyclic; every recursive `ghost fn` or `lemma` cycle requires a proved well-founded `decreases` measure, while `@fuel(k)` bounds SMT unfolding depth only.
   - `may_call_witness(f)` holds if `f` calls through a generic bound, or if `f` has a direct edge to some `g` for which it holds. It is computed as a transitive closure.
   - A trait-impl method with `may_call_witness` is rejected (K020).
   - Witness targets are included in resource summaries.
