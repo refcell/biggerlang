@@ -1,0 +1,102 @@
+pub const HEADER_LEN: usize = 4;
+pub const PAYLOAD_MAX: usize = 1024;
+pub const FRAMES_MAX: usize = 256;
+
+pub enum FrameErr { Short, TooLong, BadSum }
+pub enum StreamErr { ..FrameErr, TooMany }
+
+struct Span {
+    lo: usize,
+    hi: usize,
+    invariant self.lo <= self.hi && self.hi - self.lo <= PAYLOAD_MAX;
+}
+
+struct Frame {
+    kind: u8,
+    body: Span,
+    next: usize,
+}
+
+pub struct Frames {
+    items: [Frame; FRAMES_MAX],
+    count: usize,
+    invariant self.count <= FRAMES_MAX;
+}
+
+pub fn frames_new() -> Frames
+    ensures result.count == 0
+{
+    let z = Frame { kind: 0, body: Span { lo: 0, hi: 0 }, next: 0 };
+    Frames { items: [z; FRAMES_MAX], count: 0 }
+}
+
+fn checksum(src: [u8], lo: usize, hi: usize) -> u8
+    requires lo <= hi && hi <= src.len
+{
+    var acc: u8 = 0;
+    for i in lo..hi {
+        acc = @wrap_add(acc, src[i]);
+    }
+    acc
+}
+
+fn be16(hi: u8, lo: u8) -> usize
+    ensures result <= 65_535
+{
+    (usize(hi) << 8) | usize(lo)
+}
+
+fn parse_frame(src: [u8], at: usize) -> Frame ! FrameErr
+    requires at <= src.len
+    ensures result.next <= src.len && at < result.next
+    ensures result.body.hi == result.next
+{
+    if src.len - at < HEADER_LEN {
+        fail .Short;
+    }
+    let len = be16(src[at + 1], src[at + 2]);
+    if len > PAYLOAD_MAX {
+        fail .TooLong;
+    }
+    let lo = at + HEADER_LEN;
+    if src.len - lo < len {
+        fail .Short;
+    }
+    let hi = lo + len;
+    if checksum(src, lo, hi) != src[at + 3] {
+        fail .BadSum;
+    }
+    Frame { kind: src[at], body: Span { lo, hi }, next: hi }
+}
+
+pub fn parse_all(src: [u8], inout out: Frames) -> void ! StreamErr
+    ensures forall(k in 0..out.count: out.items[k].body.hi <= src.len)
+    ensures err out.count <= FRAMES_MAX
+    ensures err forall(k in 0..out.count: out.items[k].body.hi <= src.len)
+{
+    out.count = 0;
+    var at: usize = 0;
+    while at < src.len
+        invariant at <= src.len
+        invariant out.count <= FRAMES_MAX
+        invariant forall(k in 0..out.count: out.items[k].body.hi <= src.len)
+        decreases src.len - at
+    {
+        if out.count == FRAMES_MAX {
+            fail .TooMany;
+        }
+        let f = try parse_frame(src, at);
+        at = f.next;
+        out.items[out.count] = f;
+        out.count += 1;
+    }
+}
+
+pub fn payload_bytes(frames: Frames, src: [u8], k: usize) -> [u8] from src
+    requires k < frames.count
+    requires frames.items[k].body.hi <= src.len
+    ensures result.len <= PAYLOAD_MAX
+{
+    let b = frames.items[k].body;
+    src[b.lo..b.hi]
+}

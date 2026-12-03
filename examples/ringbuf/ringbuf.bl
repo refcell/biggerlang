@@ -1,0 +1,79 @@
+pub type Cap = u32 where self > 0 && self <= 1_048_576;
+
+pub enum RingErr { Full, Empty }
+
+pub struct RingBuf[T, const N: Cap] {
+    items: [T; usize(N)],
+    head: u32,
+    count: u32,
+    invariant self.head < N && self.count <= N;
+}
+
+impl[T, const N: Cap] RingBuf[T, N] {
+    pub fn new(fill: T) -> Self
+        ensures result.count == 0
+    {
+        Self { items: [fill; usize(N)], head: 0, count: 0 }
+    }
+
+    pub fn len(self) -> u32
+        ensures result == self.count
+    {
+        self.count
+    }
+
+    fn slot(self, i: u32) -> u32
+        requires i < N
+        ensures result < N
+    {
+        let j = self.head + i;
+        if j >= N { j - N } else { j }
+    }
+
+    pub fn at(self, i: u32) -> T
+        requires i < self.count
+    {
+        self.items[usize(self.slot(i))]
+    }
+
+    pub fn push(inout self, take v: T) -> void ! RingErr
+        ensures self.count == old(self.count) + 1
+        ensures self.at(self.count - 1) == v
+        ensures forall(k in 0..old(self.count): self.at(k) == old(self.at(k)))
+        ensures err old(self.count) == N
+        ensures err error == .Full
+    {
+        if self.count == N {
+            fail .Full;
+        }
+        let s = self.slot(self.count);
+        self.items[usize(s)] = v;
+        self.count += 1;
+    }
+
+    pub fn pop(inout self) -> T ! RingErr
+        ensures self.count == old(self.count) - 1
+        ensures result == old(self.at(0))
+        ensures forall(k in 0..self.count: self.at(k) == old(self.at(k + 1)))
+        ensures err old(self.count) == 0
+        ensures err error == .Empty
+    {
+        if self.count == 0 {
+            fail .Empty;
+        }
+        let v = self.at(0);
+        self.head = if self.head + 1 == N { 0 } else { self.head + 1 };
+        self.count -= 1;
+        v
+    }
+}
+
+@test
+fn ring_fifo() {
+    var r = RingBuf[u32, 4].new(0);
+    r.push(take 10).expect("empty ring has room");
+    r.push(take 20).expect("one of four used");
+    let a = r.pop().expect("two queued");
+    assert a == 10;
+    assert r.len() == 1;
+}

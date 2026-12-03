@@ -5,6 +5,7 @@ members = [
     "crates/bl-ast",
     "crates/bl-lexer",
     "crates/bl-parser",
+    "crates/bl-fmt",
 ]
 
 [workspace.package]

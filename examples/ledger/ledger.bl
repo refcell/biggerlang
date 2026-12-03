@@ -1,0 +1,109 @@
+pub const ACCOUNTS_MAX: usize = 1024;
+pub const BALANCE_MAX: u64 = 1_000_000_000_000;
+
+pub enum TransferErr { NoSuchAccount, SameAccount, Insufficient, Overflow, Denied }
+pub enum ExecErr { ..TransferErr, JournalFull }
+
+pub cap Auth {
+    fn approves(cap self, src: usize, dst: usize, amount: u64) -> bool;
+}
+pub cap Journal {
+    fn append(cap self, src: usize, dst: usize, amount: u64, at: u64) -> bool;
+}
+pub cap Clock {
+    fn now(cap self) -> u64;
+}
+
+struct Account {
+    id: u32,
+    balance: u64,
+    invariant self.balance <= BALANCE_MAX;
+}
+
+pub struct Ledger {
+    accounts: [Account; ACCOUNTS_MAX],
+}
+
+pub linear struct Grant {
+    src: usize,
+    dst: usize,
+    amount: u64,
+}
+
+pub ghost fn total(l: Ledger) -> int {
+    @sum(i in 0..ACCOUNTS_MAX: l.accounts[i].balance)
+}
+
+pub fn genesis(seed: u64) -> Ledger
+    requires seed <= BALANCE_MAX
+    ensures total(result) == seed
+{
+    var accounts = [Account { id: 0, balance: 0 }; ACCOUNTS_MAX];
+    for i in 0..ACCOUNTS_MAX
+        invariant @sum(k in 0..ACCOUNTS_MAX: accounts[k].balance) == 0
+            && forall(k in 0..ACCOUNTS_MAX: accounts[k].balance == 0)
+    {
+        accounts[i].id = u32.exact(i);
+    }
+    accounts[0].balance = seed;
+    Ledger { accounts }
+}
+
+fn validate(l: Ledger, src: usize, dst: usize, amount: u64) -> void ! TransferErr
+    ensures src < ACCOUNTS_MAX && dst < ACCOUNTS_MAX && src != dst
+    ensures l.accounts[src].balance >= amount
+    ensures l.accounts[dst].balance + amount <= BALANCE_MAX
+{
+    if src >= ACCOUNTS_MAX || dst >= ACCOUNTS_MAX {
+        fail .NoSuchAccount;
+    }
+    if src == dst {
+        fail .SameAccount;
+    }
+    if l.accounts[src].balance < amount {
+        fail .Insufficient;
+    }
+    if BALANCE_MAX - l.accounts[dst].balance < amount {
+        fail .Overflow;
+    }
+}
+
+fn apply(inout l: Ledger, src: usize, dst: usize, amount: u64)
+    requires src < ACCOUNTS_MAX && dst < ACCOUNTS_MAX && src != dst
+    requires l.accounts[src].balance >= amount
+    requires l.accounts[dst].balance + amount <= BALANCE_MAX
+    ensures total(l) == old(total(l))
+{
+    l.accounts[src].balance -= amount;
+    l.accounts[dst].balance += amount;
+}
+
+pub fn authorize(
+    l: Ledger,
+    cap auth: Auth,
+    src: usize,
+    dst: usize,
+    amount: u64,
+) -> Grant ! TransferErr {
+    try validate(l, src, dst, amount);
+    if !auth.approves(src, dst, amount) {
+        fail .Denied;
+    }
+    Grant { src, dst, amount }
+}
+
+pub fn execute(
+    inout l: Ledger,
+    take g: Grant,
+    cap journal: Journal,
+    cap clock: Clock,
+) -> void ! ExecErr
+    ensures total(l) == old(total(l))
+{
+    let Grant { src, dst, amount } = g;
+    try validate(l, src, dst, amount);
+    if !journal.append(src, dst, amount, clock.now()) {
+        fail .JournalFull;
+    }
+    apply(inout l, src, dst, amount);
+}
