@@ -23,6 +23,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bl-hir"
+version = "0.1.0"
+dependencies = [
+ "bl-ast",
+ "bl-diag",
+ "bl-parser",
+]
+
+[[package]]
 name = "bl-lexer"
 version = "0.1.0"
 dependencies = [
@@ -36,4 +45,14 @@ dependencies = [
  "bl-ast",
  "bl-diag",
  "bl-lexer",
+]
+
+[[package]]
+name = "bl-typeck"
+version = "0.1.0"
+dependencies = [
+ "bl-ast",
+ "bl-diag",
+ "bl-hir",
+ "bl-parser",
 ]

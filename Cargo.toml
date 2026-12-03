@@ -6,6 +6,8 @@ members = [
     "crates/bl-lexer",
     "crates/bl-parser",
     "crates/bl-fmt",
+    "crates/bl-hir",
+    "crates/bl-typeck",
 ]
 
 [workspace.package]
