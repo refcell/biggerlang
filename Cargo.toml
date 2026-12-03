@@ -8,6 +8,8 @@ members = [
     "crates/bl-fmt",
     "crates/bl-hir",
     "crates/bl-typeck",
+    "crates/bl-mir",
+    "crates/bl-verify",
 ]
 
 [workspace.package]
