@@ -57,6 +57,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bl-sim"
+version = "0.1.0"
+dependencies = [
+ "bl-ast",
+ "bl-diag",
+ "bl-hir",
+ "bl-mir",
+ "bl-parser",
+ "bl-typeck",
+]
+
+[[package]]
 name = "bl-typeck"
 version = "0.1.0"
 dependencies = [

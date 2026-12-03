@@ -1,0 +1,18 @@
+[package]
+name = "bl-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bl-ast = { path = "../bl-ast" }
+bl-diag = { path = "../bl-diag" }
+bl-hir = { path = "../bl-hir" }
+bl-mir = { path = "../bl-mir" }
+
+[dev-dependencies]
+bl-parser = { path = "../bl-parser" }
+bl-typeck = { path = "../bl-typeck" }
