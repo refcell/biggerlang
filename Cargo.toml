@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/bl-diag",
+    "crates/bl-ast",
+    "crates/bl-lexer",
+    "crates/bl-parser",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,11 @@
+[package]
+name = "bl-lexer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bl-diag = { path = "../bl-diag" }
+
+[lints]
+workspace = true

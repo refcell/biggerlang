@@ -1,0 +1,13 @@
+[package]
+name = "bl-parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bl-ast = { path = "../bl-ast" }
+bl-diag = { path = "../bl-diag" }
+bl-lexer = { path = "../bl-lexer" }
+
+[lints]
+workspace = true
